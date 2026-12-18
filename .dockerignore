@@ -9,3 +9,6 @@
 
 # do not ignore the ccache folder (used by the ci)
 !/var/docker/ccache
+
+# Module checkouts are copied into the image. Their git dirs are not.
+modules/**/.git
