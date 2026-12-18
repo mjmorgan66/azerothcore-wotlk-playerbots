@@ -76,19 +76,25 @@ COPY deps /azerothcore/deps
 COPY src /azerothcore/src
 COPY modules /azerothcore/modules
 
+# Guild tax ships in this fork. Playerbots and the auction house bot
+# live in their own repositories. Clone them when the build context
+# does not already contain the source.
+RUN if [ ! -f /azerothcore/modules/mod-playerbots/src/Script/playerbots_loader.cpp ]; then \
+      git clone --depth 1 https://github.com/mod-playerbots/mod-playerbots.git /azerothcore/modules/mod-playerbots; \
+    fi \
+ && if [ ! -f /azerothcore/modules/mod-ah-bot-plus/src/AuctionHouseBot.cpp ]; then \
+      git clone --depth 1 https://github.com/NathanHandley/mod-ah-bot-plus.git /azerothcore/modules/mod-ah-bot-plus; \
+    fi \
+ && rm -rf /azerothcore/modules/mod-playerbots/.git /azerothcore/modules/mod-ah-bot-plus/.git
+
 ARG CACHEBUST=1
 
 WORKDIR /azerothcore/build
 
+# .git stays out of the build context. WITHOUT_GIT keeps genrev.cmake
+# from trying to describe a repository that is not in the image.
 RUN --mount=type=cache,target=/ccache,sharing=locked \
-    # This may seem silly (and it is), but AzerothCore wants the git repo at
-    # build time. The git repo is _huge_ and it's not something that really
-    # makes sense to mount into the container, but this way we can let the build
-    # have the information it needs without including the hundreds of megabytes
-    # of git repo into the container.
-    --mount=type=bind,target=/azerothcore/.git,source=.git \
-    git config --global --add safe.directory /azerothcore \
-    && cmake /azerothcore \
+    cmake /azerothcore \
        -G Ninja \
        -DCMAKE_INSTALL_PREFIX="/azerothcore/env/dist"  \
        -DAPPS_BUILD="all"                              \
@@ -102,7 +108,9 @@ RUN --mount=type=cache,target=/ccache,sharing=locked \
        -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"          \
        -DCMAKE_C_COMPILER_LAUNCHER="ccache"            \
        -DBoost_USE_STATIC_LIBS="ON"                    \
-    && cmake --build . --config "$CTYPE" -j $(($(nproc) + 1)) \
+       -DWITHOUT_GIT=ON                                \
+    # Full nproc parallelism has been dropping the Docker engine on this host.
+    && cmake --build . --config "$CTYPE" -j 6 \
     && cmake --install . --config "$CTYPE"
 
 #############################
@@ -206,8 +214,10 @@ ENV ACORE_COMPONENT=dbimport
 COPY --chown=$DOCKER_USER:$DOCKER_USER \
     data data
 
-COPY --chown=$DOCKER_USER:$DOCKER_USER \
-    modules modules
+# Use the modules from the compile stage so a context that cloned
+# playerbots and the auction house bot still ships their SQL.
+COPY --from=build --chown=$DOCKER_USER:$DOCKER_USER \
+    /azerothcore/modules /azerothcore/modules
 
 COPY --chown=$DOCKER_USER:$DOCKER_USER\
      --from=build \

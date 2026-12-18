@@ -12,3 +12,9 @@
 
 # Module checkouts are copied into the image. Their git dirs are not.
 modules/**/.git
+
+# The revision script can run without the repository. Sending .git
+# makes the build context about 1.5GB and the daemon drops the session.
+.git
+.agents
+e2e
