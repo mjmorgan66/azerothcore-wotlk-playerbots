@@ -10,6 +10,9 @@
 !/modules/CMakeLists.txt
 !/modules/*.h
 !/modules/*.cmake
+# Guild tax is part of this fork. Other modules stay local.
+!/modules/mod-guild-tax/
+!/modules/mod-guild-tax/**
 /build*/
 /var/*
 !/var/build/.gitkeep

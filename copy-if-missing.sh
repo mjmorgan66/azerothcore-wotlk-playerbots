@@ -30,12 +30,14 @@ ls -al $TARGET_DIR
 echo "DEBUG: ls -al $PLAYER_BOTS_DIR :"
 ls -al $PLAYER_BOTS_DIR
 
-# Check if directory is empty
+# Check if directory is empty.
+# Copy the contents of /preload/etc into TARGET_DIR. Copying the
+# directory itself nests an extra etc/ folder inside the mount.
 if [ "$(ls -A $TARGET_DIR)" ]; then
     echo "Directory $TARGET_DIR already populated. Nothing to do."
 else
     echo "Directory $TARGET_DIR empty. Copying files..."
-    cp -r /preload/etc "$TARGET_DIR/"
+    cp -a /preload/etc/. "$TARGET_DIR/"
     echo "Files copied."
 fi
 
