@@ -87,9 +87,9 @@ struct boss_rajaxx : public BossAI
         });
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         events.ScheduleEvent(EVENT_DISARM, 10s);
         events.ScheduleEvent(EVENT_THUNDERCRASH, 12s);
     }
@@ -227,6 +227,7 @@ struct npc_general_andorov : public npc_escortAI
         events.ScheduleEvent(EVENT_STRIKE, 2s, 5s);
     }
 
+    using CreatureAI::WaypointReached;
     void WaypointReached(uint32 waypointId) override
     {
         switch (waypointId)

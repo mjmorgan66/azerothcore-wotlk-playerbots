@@ -91,19 +91,6 @@ struct boss_the_lurker_below : public BossAI
         me->DespawnOrUnsummon(2s);
     }
 
-    void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*type*/, SpellSchoolMask /*school*/) override
-    {
-        if (damage >= me->GetHealth())
-        {
-            // Liquid state around his area is working awkwardly and doesn't consider him to be swimming
-            // Therefore he falls to the bottom of the lake when he dies, because he is "flying" in his pool
-            // Removing this prevents him from dropping to the bottom of the lake
-            // There is also a visual issue currently causing him to drop to the bottom of the lake but his body not update clientside
-            // So it looks as if he was floating but he has in fact dropped to the bottom of the lake, and thus becomes unlootable
-            me->SetDisableGravity(false);
-        }
-    }
-
     void DoAction(int32 action) override
     {
         if (action == ACTION_START_EVENT)
@@ -171,7 +158,6 @@ struct boss_the_lurker_below : public BossAI
             scheduler.CancelAll();
             DoCastSelf(SPELL_SUBMERGE_VISUAL);
             DoCastSelf(SPELL_CLEAR_ALL_DEBUFFS, true);
-            me->SetStandState(UNIT_STAND_STATE_SUBMERGED);
             me->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
             for (uint8 i = 0; i < MAX_SUMMONS; ++i)
             {
@@ -187,7 +173,7 @@ struct boss_the_lurker_below : public BossAI
         scheduler.Schedule(timer, [this](TaskContext)
         {
             me->setAttackTimer(BASE_ATTACK, 6000);
-            me->SetStandState(UNIT_STAND_STATE_STAND);
+            me->RemoveAurasDueToSpell(SPELL_SUBMERGE_VISUAL);
             me->RemoveUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
 
             scheduler.CancelAll();
@@ -212,10 +198,9 @@ struct boss_the_lurker_below : public BossAI
         }
         else
         {
-            ThreatContainer::StorageType const& t_list = me->GetThreatMgr().GetThreatList();
-            for (ThreatReference const* ref : t_list)
+            for (ThreatReference const* ref : me->GetThreatMgr().GetUnsortedThreatList())
             {
-                if (Unit* threatTarget = ObjectAccessor::GetUnit(*me, ref->getUnitGuid()))
+                if (Unit* threatTarget = ref->GetVictim())
                 {
                     if (me->IsWithinMeleeRange(threatTarget))
                     {

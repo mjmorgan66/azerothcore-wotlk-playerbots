@@ -29,21 +29,16 @@ enum Spells
 struct boss_tavarok : public BossAI
 {
     boss_tavarok(Creature* creature) : BossAI(creature, DATA_TAVAROK)
-    {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
+    {    }
 
     void Reset() override
     {
         _Reset();
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         scheduler.Schedule(10s, 14200ms, [this](TaskContext context)
         {
             DoCastSelf(SPELL_EARTHQUAKE);

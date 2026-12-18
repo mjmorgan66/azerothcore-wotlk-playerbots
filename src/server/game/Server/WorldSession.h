@@ -28,13 +28,19 @@
 #include "CircularBuffer.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
+#include "Duration.h"
 #include "GossipDef.h"
-#include "QueryHolder.h"
+#include "Optional.h"
 #include "Packet.h"
+#include "QueryHolder.h"
 #include "SharedDefines.h"
 #include "World.h"
+#include <array>
+#include <atomic>
+#include <cstddef>
 #include <map>
 #include <memory>
+#include <set>
 #include <utility>
 
 class Creature;
@@ -47,6 +53,7 @@ class Pet;
 class Player;
 class Quest;
 class SpellCastTargets;
+class SpellInfo;
 class Unit;
 class Warden;
 class WorldPacket;
@@ -152,6 +159,7 @@ namespace WorldPackets
         class MinimapPingClient;
         class RandomRollClient;
         class Complain;
+        class WorldTeleport;
     }
 
     namespace Pet
@@ -190,6 +198,16 @@ namespace WorldPackets
         class CancelTempEnchantment;
         class ItemRefundInfo;
         class ItemRefund;
+    }
+
+    namespace Quest
+    {
+        class QuestPushResultClient;
+        class QuestGiverQuestAutoLaunch;
+        class QuestLogSwapQuest;
+        class QuestLogRemoveQuest;
+        class QuestConfirmAcceptClient;
+        class PushQuestToParty;
     }
 
     namespace Calendar
@@ -281,16 +299,30 @@ enum CharterTypes
 
 class LoginQueryHolder : public CharacterDatabaseQueryHolder
 {
-    private:
-        uint32 m_accountId;
-        ObjectGuid m_guid;
+public:
+    LoginQueryHolder(uint32 accountId, ObjectGuid guid);
 
-    public:
-        LoginQueryHolder(uint32 accountId, ObjectGuid guid);
+    ObjectGuid GetGuid() const { return _guid; }
+    uint32 GetAccountId() const { return _accountId; }
+    bool Initialize();
 
-        ObjectGuid GetGuid() const { return m_guid; }
-        uint32 GetAccountId() const { return m_accountId; }
-        bool Initialize();
+private:
+    uint32 _accountId;
+    ObjectGuid _guid;
+};
+
+constexpr Seconds PLAY_TIME_LIMIT_APPROACHING_PARTIAL = Hours(2) + Minutes(30);
+constexpr Seconds PLAY_TIME_LIMIT_PARTIAL             = Hours(3);
+constexpr Seconds PLAY_TIME_LIMIT_APPROACHING_FULL    = Hours(4) + Minutes(30);
+constexpr Seconds PLAY_TIME_LIMIT_FULL                = Hours(5);
+
+enum PlayTimeFlag : uint32
+{
+    PTF_APPROACHING_PARTIAL_PLAY_TIME = 0x1000,
+    PTF_APPROACHING_NO_PLAY_TIME      = 0x2000,
+    PTF_UNK_1                         = 0x20000000,
+    PTF_UNK_2                         = 0x40000000,
+    PTF_UNHEALTHY_TIME                = 0x80000000,
 };
 
 //class to deal with packet processing
@@ -338,9 +370,11 @@ class CharacterCreateInfo
     friend class Player;
 
 public:
-    CharacterCreateInfo(std::string const name = "", uint8 _race = 0, uint8 _class = 0, uint8 gender = 0, uint8 skin = 0, uint8 face = 0,
-        uint8 hairStyle = 0, uint8 hairColor = 0, uint8 facialHair = 0)
-        : Name(name), Race(_race), Class(_class), Gender(gender), Skin(skin), Face(face), HairStyle(hairStyle), HairColor(hairColor), FacialHair(facialHair) { }
+    explicit CharacterCreateInfo(std::string name = "", uint8 race = 0, uint8 playerClass = 0,
+        uint8 gender = GENDER_NONE, uint8 skin = 0, uint8 face = 0, uint8 hairStyle = 0, uint8 hairColor = 0,
+        uint8 facialHair = 0)
+        : Name(std::move(name)), Race(race), Class(playerClass), Gender(gender), Skin(skin), Face(face),
+        HairStyle(hairStyle), HairColor(hairColor), FacialHair(facialHair) { }
 
 protected:
     /// User specified variables
@@ -356,7 +390,7 @@ protected:
     uint8 OutfitId = 0;
 
     /// Server side data
-    uint8 CharCount = 0;
+    uint32 CharCount = 0;
 };
 
 struct CharacterRenameInfo
@@ -402,7 +436,9 @@ struct PacketCounter
 class WorldSession
 {
 public:
-    WorldSession(uint32 id, std::string&& name, uint32 accountFlags, std::shared_ptr<WorldSocket> sock, AccountTypes sec, uint8 expansion, time_t mute_time, LocaleConstant locale, uint32 recruiter, bool isARecruiter, bool skipQueue, uint32 TotalTime, bool is_bot = false);
+    WorldSession(uint32 id, std::string&& name, uint32 accountFlags, std::shared_ptr<WorldSocket> sock,
+        AccountTypes sec, uint8 expansion, time_t mute_time, LocaleConstant locale, uint32 recruiter, bool isARecruiter,
+        bool skipQueue, uint32 TotalTime);
     ~WorldSession();
 
     uint32 GetAccountFlags() const { return _accountFlags; }
@@ -414,6 +450,7 @@ public:
     bool IsTrialAccount() const;
     bool IsInternetGameRoomAccount() const;
     bool IsRecurringBillingAccount() const;
+    bool IsAffectedByCAIS() const;
 
     uint8 GetBillingPlanFlags() const;
 
@@ -423,12 +460,14 @@ public:
     bool PlayerLogoutWithSave() const { return m_playerLogout && m_playerSave; }
 
     void ReadAddonsInfo(ByteBuffer& data);
+    void ApplyAddonsInfo(std::list<AddonInfo>&& addons);
     void SendAddonsInfo();
 
     void ReadMovementInfo(WorldPacket& data, MovementInfo* mi);
     void WriteMovementInfo(WorldPacket* data, MovementInfo* mi);
     void SynchronizeMovement(MovementInfo& movementInfo);
     void HandleMoverRelocation(MovementInfo& movementInfo, Unit* mover);
+    bool VerifyMovementPosition(MovementInfo const& movementInfo, Player* plrMover) const;
     bool VerifyMovementInfo(MovementInfo const& movementInfo, Player* plrMover, Unit* mover, Opcodes opcode) const;
     bool ProcessMovementInfo(MovementInfo& movementInfo, Unit* mover, Player* plrMover, WorldPacket& recvData);
 
@@ -459,6 +498,16 @@ public:
 
     AccountTypes GetSecurity() const { return _security; }
     bool CanSkipQueue() const { return _skipQueue; }
+
+    // RBAC
+    rbac::RBACData* GetRBACData() const { return _RBACData; }
+    bool HasPermission(uint32 permissionId);
+    void LoadPermissions();
+    QueryCallback LoadPermissionsAsync();
+    void InvalidateRBACData();
+
+    /// For unit testing - initializes RBAC data without database access
+    void InitRBACDataForTest();
     uint32 GetAccountId() const { return _accountId; }
     Player* GetPlayer() const { return _player; }
     std::string const& GetPlayerName() const;
@@ -481,9 +530,20 @@ public:
 
     /// Session in auth.queue currently
     void SetInQueue(bool state) { m_inQueue = state; }
+    bool IsInQueue() const { return m_inQueue; }
+
+    // Playtime limit
+    Seconds GetCreateTime() const { return _createTime; }
+    // Measured from session creation (authentication), so login queue and character select count
+    // toward the limits. Matches the VMaNGOS behaviour this is ported from.
+    Seconds GetConsecutivePlayTime(Seconds now) const { return (now - _createTime) + _previousPlayTime; }
+    Seconds GetPreviousPlayedTime() const { return _previousPlayTime; }
+    void SetPreviousPlayedTime(Seconds playedTime) { _previousPlayTime = playedTime; }
+    void CheckPlayedTimeLimit(Seconds now);
+    void SendPlayTimeWarning(PlayTimeFlag flag, int32 playTimeRemaining);
 
     /// Is the user engaged in a log out process?
-    bool isLogingOut() const { return _logoutTime || m_playerLogout; }
+    bool IsLoggingOut() const { return _logoutTime || m_playerLogout; }
 
     /// Engage the logout process for the user
     void SetLogoutStartTime(time_t requestTime)
@@ -497,7 +557,7 @@ public:
         return (_logoutTime > 0 && currTime >= _logoutTime + 20);
     }
 
-    void LogoutPlayer(bool save);
+    void LogoutPlayer(bool save, bool redirecting = false);
     void KickPlayer(bool setKicked = true) { return this->KickPlayer("Unknown reason", setKicked); }
     void KickPlayer(std::string const& reason, bool setKicked = true);
 
@@ -509,6 +569,10 @@ public:
     bool DisallowHyperlinksAndMaybeKick(std::string_view str);
 
     void QueuePacket(WorldPacket* new_packet);
+    [[nodiscard]] std::size_t GetRecvQueueCount() const { return _recvQueueCount.load(std::memory_order_relaxed); }
+    [[nodiscard]] std::size_t GetRecvQueueBytes() const { return _recvQueueBytes.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool IsRecvQueueExceeded(std::size_t maxPackets, std::size_t maxBytes,
+                                           std::size_t incomingBytes) const;
     bool Update(uint32 diff, PacketFilter& updater);
 
     /// Handle the authentication waiting queue (to be completed)
@@ -522,11 +586,10 @@ public:
     void SendShowBank(ObjectGuid guid);
     bool CanOpenMailBox(ObjectGuid guid);
     void SendShowMailBox(ObjectGuid guid);
+    void SendMailList();
     void SendTabardVendorActivate(ObjectGuid guid);
     void SendSpiritResurrect();
     void SendBindPoint(Creature* npc);
-
-    void SendAttackStop(Unit const* enemy);
 
     void SendBattleGroundList(ObjectGuid guid, BattlegroundTypeId bgTypeId = BATTLEGROUND_RB);
 
@@ -537,7 +600,8 @@ public:
     void SendPetitionQueryOpcode(ObjectGuid petitionguid);
 
     // Spell
-    void HandleClientCastFlags(WorldPacket& recvPacket, uint8 castFlags, SpellCastTargets& targets);
+    void HandleClientCastFlags(WorldPacket& recvPacket, uint8 castFlags, SpellCastTargets& targets, SpellInfo const* spellInfo = nullptr);
+    void HandleEmbeddedMovement(WorldPacket& recvPacket);
 
     // Pet
     void SendPetNameQuery(ObjectGuid guid, uint32 petnumber);
@@ -546,11 +610,43 @@ public:
     void SendStableResult(uint8 guid);
     bool CheckStableMaster(ObjectGuid guid);
 
+    static constexpr Seconds ACCOUNT_DATA_UPLOAD_INTERVAL = 5s;
+    static constexpr std::size_t MAX_COMPLAINT_DESCRIPTION_LENGTH = 512;
+    static constexpr std::size_t MAX_SESSION_COMPLAINTS = 100;
+
+    class RejectedPacketLogLimiter
+    {
+    public:
+        static constexpr Seconds WINDOW = 60s;
+        static constexpr uint32 MAX_LOGS_PER_WINDOW = 5;
+
+        struct Result
+        {
+            bool ShouldLogDetail = false;
+            uint32 SuppressedToSummarize = 0;
+        };
+
+        Result Record(TimePoint now);
+        uint32 FlushIfElapsed(TimePoint now);
+        uint32 FlushAll();
+
+    private:
+        Optional<TimePoint> _windowStart;
+        uint32 _loggedInWindow = 0;
+        uint32 _suppressedInWindow = 0;
+    };
+
     // Account Data
     AccountData* GetAccountData(AccountDataType type) { return &m_accountData[type]; }
     void SetAccountData(AccountDataType type, time_t tm, std::string const& data);
     void SendAccountDataTimes(uint32 mask);
     void LoadAccountData(PreparedQueryResult result, uint32 mask);
+    [[nodiscard]] bool IsAccountDataUploadThrottled(AccountDataType type, TimePoint now) const;
+    void RecordAccountDataUpload(AccountDataType type, TimePoint now);
+
+    // Spam reports
+    bool TryRecordComplaint(uint8 spamType, ObjectGuid spammerGuid);
+    [[nodiscard]] static std::string TruncateComplaintDescription(std::string description);
 
     void LoadTutorialsData(PreparedQueryResult result);
     void SendTutorialsData();
@@ -566,7 +662,7 @@ public:
     }
     //auction
     void SendAuctionHello(ObjectGuid guid, Creature* unit);
-    void SendAuctionCommandResult(uint32 auctionId, uint32 Action, uint32 ErrorCode, uint32 bidError = 0);
+    void SendAuctionCommandResult(AuctionEntry const* auction, uint32 action, uint32 errorCode, uint32 bagResult = 0);
     void SendAuctionBidderNotification(uint32 location, uint32 auctionId, ObjectGuid bidder, uint32 bidSum, uint32 diff, uint32 item_template);
     void SendAuctionOwnerNotification(AuctionEntry* auction);
 
@@ -596,6 +692,7 @@ public:
     // Locales
     LocaleConstant GetSessionDbcLocale() const { return m_sessionDbcLocale; }
     LocaleConstant GetSessionDbLocaleIndex() const { return m_sessionDbLocaleIndex; }
+    void SetSessionDbLocaleIndex(LocaleConstant locale);
     std::string GetAcoreString(uint32 entry) const;
     std::string const* GetModuleString(std::string module, uint32 id) const;
 
@@ -661,6 +758,8 @@ public:                                                 // opcodes handlers
     void SendCharCustomize(ResponseCodes result, CharacterCustomizeInfo const* customizeInfo);
     void SendCharFactionChange(ResponseCodes result, CharacterFactionChangeInfo const* factionChangeInfo);
     void SendSetPlayerDeclinedNamesResult(DeclinedNameResult result, ObjectGuid guid);
+
+    void HandleTC9PrepareForRedirect(WorldPacket& recvData);
 
     // played time
     void HandlePlayedTime(WorldPackets::Character::PlayedTimeClient& packet);
@@ -924,13 +1023,13 @@ public:                                                 // opcodes handlers
     void HandleQuestgiverRequestRewardOpcode(WorldPacket& recvPacket);
     void HandleQuestQueryOpcode(WorldPacket& recvPacket);
     void HandleQuestgiverCancel(WorldPacket& recvData);
-    void HandleQuestLogSwapQuest(WorldPacket& recvData);
-    void HandleQuestLogRemoveQuest(WorldPacket& recvData);
-    void HandleQuestConfirmAccept(WorldPacket& recvData);
+    void HandleQuestLogSwapQuest(WorldPackets::Quest::QuestLogSwapQuest& packet);
+    void HandleQuestLogRemoveQuest(WorldPackets::Quest::QuestLogRemoveQuest& packet);
+    void HandleQuestConfirmAccept(WorldPackets::Quest::QuestConfirmAcceptClient& packet);
     void HandleQuestgiverCompleteQuest(WorldPacket& recvData);
-    void HandleQuestgiverQuestAutoLaunch(WorldPacket& recvPacket);
-    void HandlePushQuestToParty(WorldPacket& recvPacket);
-    void HandleQuestPushResult(WorldPacket& recvPacket);
+    void HandleQuestgiverQuestAutoLaunch(WorldPackets::Quest::QuestGiverQuestAutoLaunch& packet);
+    void HandlePushQuestToParty(WorldPackets::Quest::PushQuestToParty& packet);
+    void HandleQuestPushResult(WorldPackets::Quest::QuestPushResultClient& packet);
 
     void HandleMessagechatOpcode(WorldPacket& recvPacket);
     void SendPlayerNotFoundNotice(std::string const& name);
@@ -1012,7 +1111,7 @@ public:                                                 // opcodes handlers
     void HandleReportPvPAFK(WorldPacket& recvData);
 
     void HandleWardenDataOpcode(WorldPacket& recvData);
-    void HandleWorldTeleportOpcode(WorldPacket& recvData);
+    void HandleWorldTeleportOpcode(WorldPackets::Misc::WorldTeleport& packet);
     void HandleMinimapPingOpcode(WorldPackets::Misc::MinimapPingClient& packet);
     void HandleRandomRollOpcode(WorldPackets::Misc::RandomRollClient& packet);
     void HandleFarSightOpcode(WorldPacket& recvData);
@@ -1055,7 +1154,7 @@ public:                                                 // opcodes handlers
     void SendLfgUpdatePlayer(lfg::LfgUpdateData const& updateData);
     void SendLfgUpdateParty(lfg::LfgUpdateData const& updateData);
     void SendLfgRoleChosen(ObjectGuid guid, uint8 roles);
-    void SendLfgRoleCheckUpdate(lfg::LfgRoleCheck const& pRoleCheck);
+    void SendLfgRoleCheckUpdate(lfg::LfgRoleCheck const& pRoleCheck, bool beginning);
     void SendLfgLfrList(bool update);
     void SendLfgJoinResult(lfg::LfgJoinResultData const& joinData);
     void SendLfgQueueStatus(lfg::LfgQueueStatusData const& queueData);
@@ -1164,8 +1263,6 @@ public:                                                 // opcodes handlers
     void SetKicked(bool val) { _kicked = val; }
     bool IsSocketClosed() const;
 
-    void SetAddress(std::string const& address) { m_Address = address; }
-
     /*
      * CALLBACKS
      */
@@ -1173,22 +1270,18 @@ public:                                                 // opcodes handlers
     QueryCallbackProcessor& GetQueryProcessor() { return _queryProcessor; }
     TransactionCallback& AddTransactionCallback(TransactionCallback&& callback);
     SQLQueryHolderCallback& AddQueryHolderCallback(SQLQueryHolderCallback&& callback);
+    void ProcessQueryCallbacks();
 
     void InitializeSession();
     void InitializeSessionCallback(CharacterDatabaseQueryHolder const& realmHolder, uint32 clientCacheVersion);
 
     void SetPacketLogging(bool state);
 
-    LockedQueue<WorldPacket*>& GetPacketQueue();
+    std::unique_ptr<WorldPacket> NextQueuedPacket();
 
-    [[nodiscard]] bool IsBot() const
-    {
-        return _isBot;
-    }
+    [[nodiscard]] bool IsHeadless() const { return _headless; }
 
 private:
-    void ProcessQueryCallbacks();
-
     QueryCallbackProcessor _queryProcessor;
     AsyncCallbackProcessor<TransactionCallback> _transactionCallbacks;
     AsyncCallbackProcessor<SQLQueryHolderCallback> _queryHolderProcessor;
@@ -1211,12 +1304,14 @@ protected:
 
         DosProtection(WorldSession* s);
         Policy EvaluateOpcode(WorldPacket const& p, time_t const time) const;
+        void FlushLogs(bool force) const;
     protected:
         WorldSession* Session;
     private:
         typedef std::unordered_map<uint16, PacketCounter> PacketThrottlingMap;
         // mark this member as "mutable" so it can be modified even in const functions
         mutable PacketThrottlingMap _PacketThrottlingMap;
+        mutable RejectedPacketLogLimiter _logLimiter;
 
         DosProtection(DosProtection const& right) = delete;
         DosProtection& operator=(DosProtection const& right) = delete;
@@ -1228,11 +1323,11 @@ private:
 
     bool CanUseBank(ObjectGuid bankerGUID = ObjectGuid::Empty) const;
 
-    bool recoveryItem(Item* pItem);
-
     // logging helper
-    void LogUnexpectedOpcode(WorldPacket* packet, char const* status, const char* reason);
+    void LogUnexpectedOpcode(WorldPacket* packet, char const* status, char const* reason);
     void LogUnprocessedTail(WorldPacket* packet);
+    bool ShouldLogRejectedPacket();
+    void FlushRejectedPacketLogs(bool force);
 
     // EnumData helpers
     bool IsLegitCharacterForAccount(ObjectGuid guid)
@@ -1252,6 +1347,7 @@ private:
     AccountTypes _security;
     bool _skipQueue;
     uint32 _accountId;
+    rbac::RBACData* _RBACData;
     std::string _accountName;
     uint32 _accountFlags;
     uint8 m_expansion;
@@ -1262,6 +1358,9 @@ private:
     // Warden
     std::unique_ptr<Warden> _warden;                    // Remains nullptr if Warden system is not enabled by config
 
+    Seconds _lastUpdateTime;                            // last time session was updated by world
+    Seconds _createTime;                                // when session was created
+    Seconds _previousPlayTime;                          // play time from previous session less than 5 hours ago
     time_t _logoutTime;
     bool m_inQueue;                                     // session wait in auth.queue
     bool m_playerLoading;                               // code processed in LoginPlayer
@@ -1272,12 +1371,17 @@ private:
     LocaleConstant m_sessionDbLocaleIndex;
     std::atomic<uint32> m_latency;
     AccountData m_accountData[NUM_ACCOUNT_DATA_TYPES];
+    std::array<Optional<TimePoint>, NUM_ACCOUNT_DATA_TYPES> _lastAccountDataUploadTime;
+    std::set<std::pair<uint8, ObjectGuid::LowType>> _reportedComplaints;
+    RejectedPacketLogLimiter _rejectedPacketLogLimiter;
     uint32 m_Tutorials[MAX_ACCOUNT_TUTORIAL_VALUES];
     bool   m_TutorialsChanged;
     AddonsList m_addonsList;
     uint32 recruiterId;
     bool isRecruiter;
     LockedQueue<WorldPacket*> _recvQueue;
+    std::atomic<std::size_t> _recvQueueCount{0};
+    std::atomic<std::size_t> _recvQueueBytes{0};
     uint32 m_currentVendorEntry;
     ObjectGuid m_currentBankerGUID;
     uint32 _offlineTime;
@@ -1298,7 +1402,7 @@ private:
 
     uint32 _orderCounter;
 
-    bool _isBot;
+    bool const _headless;
 
     WorldSession(WorldSession const& right) = delete;
     WorldSession& operator=(WorldSession const& right) = delete;

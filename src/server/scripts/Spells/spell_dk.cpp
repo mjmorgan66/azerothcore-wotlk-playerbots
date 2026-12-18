@@ -16,10 +16,10 @@
  */
 
 #include "AreaDefines.h"
-#include "CreatureScript.h"
 #include "PetDefines.h"
 #include "Player.h"
 #include "SpellAuraEffects.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
@@ -262,7 +262,8 @@ class spell_dk_raise_ally : public SpellScript
                 // Attack Power
                 ghoul->SetStatFlatModifier(UNIT_MOD_ATTACK_POWER, BASE_VALUE, 589 + ghoul->GetStat(STAT_STRENGTH) + ghoul->GetStat(STAT_AGILITY));
                 ghoul->SetInt32Value(UNIT_FIELD_ATTACK_POWER, (int32)ghoul->GetFlatModifierValue(UNIT_MOD_ATTACK_POWER, BASE_VALUE) * ghoul->GetPctModifierValue(UNIT_MOD_ATTACK_POWER, BASE_PCT));
-                ghoul->SetInt32Value(UNIT_FIELD_ATTACK_POWER_MODS, (int32)ghoul->GetFlatModifierValue(UNIT_MOD_ATTACK_POWER, TOTAL_VALUE));
+                ghoul->SetAttackPowerMods(false, ghoul->GetAttackPowerModPos(false),
+                    ghoul->GetAttackPowerModNeg(false));
                 ghoul->SetFloatValue(UNIT_FIELD_ATTACK_POWER_MULTIPLIER, ghoul->GetPctModifierValue(UNIT_MOD_ATTACK_POWER, TOTAL_PCT) - 1.0f);
 
                 // Health
@@ -426,8 +427,11 @@ class spell_dk_chains_of_ice : public SpellScript
         {
             std::list<TargetInfo> const* targetsInfo = GetSpell()->GetUniqueTargetInfo();
             for (std::list<TargetInfo>::const_iterator ihit = targetsInfo->begin(); ihit != targetsInfo->end(); ++ihit)
-                if (ihit->missCondition == SPELL_MISS_NONE && ihit->targetGUID == target->GetGUID())
-                    GetCaster()->CastSpell(target, 55095 /*SPELL_FROST_FEVER*/, true);
+                if (ihit->targetGUID == target->GetGUID() &&
+                    (ihit->missCondition == SPELL_MISS_NONE ||
+                     ihit->missCondition == SPELL_MISS_IMMUNE ||
+                     ihit->missCondition == SPELL_MISS_IMMUNE2))
+                    GetCaster()->CastSpell(target, SPELL_DK_FROST_FEVER, true);
         }
     }
 
@@ -539,7 +543,7 @@ class spell_dk_wandering_plague_aura : public AuraScript
         if (!roll_chance_f(eventInfo.GetActor()->GetUnitCriticalChance(BASE_ATTACK, eventInfo.GetActionTarget())))
             return false;
 
-        return !eventInfo.GetActor()->HasSpellCooldown(SPELL_DK_WANDERING_PLAGUE_TRIGGER);
+        return !eventInfo.GetActor()->GetSpellHistory()->HasCooldown(SPELL_DK_WANDERING_PLAGUE_TRIGGER);
     }
 
     // xinef: prevent default proc with castItem passed, which applies 30 sec cooldown to procing of the aura
@@ -551,8 +555,10 @@ class spell_dk_wandering_plague_aura : public AuraScript
         if (!aurEff)
             return;
 
-        eventInfo.GetActor()->AddSpellCooldown(SPELL_DK_WANDERING_PLAGUE_TRIGGER, 0, 1000);
-        eventInfo.GetActor()->CastCustomSpell(SPELL_DK_WANDERING_PLAGUE_TRIGGER, SPELLVALUE_BASE_POINT0, CalculatePct<int32, int32>(eventInfo.GetDamageInfo()->GetDamage(), aurEff->GetAmount()), eventInfo.GetActionTarget(), TRIGGERED_FULL_MASK);
+        eventInfo.GetActor()->GetSpellHistory()->AddCooldown(SPELL_DK_WANDERING_PLAGUE_TRIGGER, 0, 1s);
+        eventInfo.GetActor()->CastCustomSpell(SPELL_DK_WANDERING_PLAGUE_TRIGGER, SPELLVALUE_BASE_POINT0,
+            CalculatePct<int32, int32>(eventInfo.GetDamageInfo()->GetDamage(), aurEff->GetAmount()),
+            eventInfo.GetActionTarget(), TriggerCastFlags(TRIGGERED_FULL_MASK | TRIGGERED_DONT_ENTER_COMBAT));
     }
 
     void Register() override
@@ -578,34 +584,6 @@ class spell_dk_rune_of_the_fallen_crusader : public SpellScript
     void Register() override
     {
         OnHit += SpellHitFn(spell_dk_rune_of_the_fallen_crusader::RecalculateDamage);
-    }
-};
-
-// 49222 - Bone Shield
-class spell_dk_bone_shield : public AuraScript
-{
-    PrepareAuraScript(spell_dk_bone_shield);
-
-    uint32 lastChargeUsedTime = 0;
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        uint32 currentTime = getMSTime();
-        // Checks for 2 seconds between uses of bone shield charges
-        if ((currentTime - lastChargeUsedTime) < 2000)
-            return;
-
-        if (!eventInfo.GetSpellInfo() || !eventInfo.GetSpellInfo()->IsTargetingArea())
-        {
-            DropCharge();
-            lastChargeUsedTime = currentTime;
-        }
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_dk_bone_shield::HandleProc);
     }
 };
 
@@ -672,6 +650,20 @@ class spell_dk_blood_caked_blade : public AuraScript
 class spell_dk_dancing_rune_weapon : public AuraScript
 {
     PrepareAuraScript(spell_dk_dancing_rune_weapon);
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Unit* caster = GetCaster();
+        if (!caster)
+            return;
+
+        // Redirect 100% of the DRW's threat to the DK player
+        uint32 npcEntry = GetSpellInfo()->Effects[EFFECT_0].MiscValue;
+        std::list<Creature*> runeWeapons;
+        caster->GetAllMinionsByEntry(runeWeapons, npcEntry);
+        for (Creature* temp : runeWeapons)
+            temp->GetThreatMgr().RegisterRedirectThreat(GetId(), caster->GetGUID(), 100);
+    }
 
     bool CheckProc(ProcEventInfo& eventInfo)
     {
@@ -749,6 +741,7 @@ class spell_dk_dancing_rune_weapon : public AuraScript
 
     void Register() override
     {
+        AfterEffectApply += AuraEffectApplyFn(spell_dk_dancing_rune_weapon::HandleApply, EFFECT_2, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
         DoCheckProc += AuraCheckProcFn(spell_dk_dancing_rune_weapon::CheckProc);
         OnEffectProc += AuraEffectProcFn(spell_dk_dancing_rune_weapon::HandleProc, EFFECT_1, SPELL_AURA_DUMMY);
     }
@@ -870,12 +863,12 @@ class spell_dk_pet_scaling : public AuraScript
         if (aurEff->GetAuraType() != SPELL_AURA_MELEE_SLOW)
             return;
 
+        if (GetUnitOwner()->IsPet())
+            return;
+
         GetUnitOwner()->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_MOD_CASTING_SPEED_NOT_STACK, true, SPELL_BLOCK_TYPE_POSITIVE);
         GetUnitOwner()->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_MOD_MELEE_RANGED_HASTE, true, SPELL_BLOCK_TYPE_POSITIVE);
         GetUnitOwner()->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_MELEE_SLOW, true, SPELL_BLOCK_TYPE_POSITIVE);
-
-        if (GetUnitOwner()->IsPet())
-            return;
 
         GetUnitOwner()->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_MOD_STAT, true, SPELL_BLOCK_TYPE_POSITIVE);
         GetUnitOwner()->ApplySpellImmune(0, IMMUNITY_STATE, SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE, true, SPELL_BLOCK_TYPE_POSITIVE);
@@ -1231,19 +1224,27 @@ class spell_dk_blood_gorged : public AuraScript
 
     bool Load() override
     {
-        _procTarget = nullptr;
+        _procTargetGUID.Clear();
         return true;
     }
 
     bool CheckProc(ProcEventInfo& /*eventInfo*/)
     {
-        _procTarget = GetTarget()->GetOwner();
-        return _procTarget;
+        if (Unit* owner = GetTarget()->GetOwner())
+        {
+            _procTargetGUID = owner->GetGUID();
+            return true;
+        }
+        return false;
     }
 
     void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
     {
         PreventDefaultAction();
+
+        Unit* procTarget = ObjectAccessor::GetUnit(*GetTarget(), _procTargetGUID);
+        if (!procTarget)
+            return;
 
         DamageInfo* damageInfo = eventInfo.GetDamageInfo();
 
@@ -1253,7 +1254,7 @@ class spell_dk_blood_gorged : public AuraScript
         }
 
         int32 bp = static_cast<int32>(damageInfo->GetDamage() * 1.5f);
-        GetTarget()->CastCustomSpell(SPELL_DK_BLOOD_GORGED_HEAL, SPELLVALUE_BASE_POINT0, bp, _procTarget, true, nullptr, aurEff);
+        GetTarget()->CastCustomSpell(SPELL_DK_BLOOD_GORGED_HEAL, SPELLVALUE_BASE_POINT0, bp, procTarget, true, nullptr, aurEff);
     }
 
     void Register() override
@@ -1263,7 +1264,7 @@ class spell_dk_blood_gorged : public AuraScript
     }
 
 private:
-    Unit* _procTarget;
+    ObjectGuid _procTargetGUID;
 };
 
 class CorpseExplosionCheck
@@ -1351,9 +1352,8 @@ class spell_dk_corpse_explosion : public SpellScript
         {
             if (unitTarget->IsAlive())  // Living ghoul as a target
             {
-                unitTarget->ToCreature()->m_CreatureSpellCooldowns.clear();
-                if (CharmInfo* charmInfo = unitTarget->GetCharmInfo())
-                    charmInfo->GetGlobalCooldownMgr().CancelGlobalCooldown(sSpellMgr->GetSpellInfo(SPELL_DK_GHOUL_EXPLODE));
+                unitTarget->GetSpellHistory()->ResetAllCooldowns();
+                unitTarget->GetSpellHistory()->CancelGlobalCooldown(sSpellMgr->AssertSpellInfo(SPELL_DK_GHOUL_EXPLODE));
 
                 unitTarget->StopMoving();
                 unitTarget->CastSpell(unitTarget, SPELL_DK_GHOUL_EXPLODE, false);
@@ -1922,6 +1922,15 @@ class spell_dk_pestilence : public SpellScript
         });
     }
 
+    // Aura::RefreshTimersWithMods() keeps the percentage done mods and crit chance stored at
+    // application, so only the attack power part of the amount is recomputed here.
+    void RefreshDisease(Aura* disease)
+    {
+        disease->RefreshTimersWithMods();
+        if (AuraEffect* periodic = disease->GetEffect(EFFECT_0))
+            periodic->ChangeAmount(periodic->CalculateAmount(GetCaster()), false);
+    }
+
     void HandleScriptEffect(SpellEffIndex /*effIndex*/)
     {
         Unit* caster = GetCaster();
@@ -1946,16 +1955,17 @@ class spell_dk_pestilence : public SpellScript
         {
             // Blood Plague
             if (Aura* disease = target->GetAura(SPELL_DK_BLOOD_PLAGUE, caster->GetGUID()))
-                disease->RefreshDuration();
+                RefreshDisease(disease);
 
             // Frost Fever
             if (Aura* disease = target->GetAura(SPELL_DK_FROST_FEVER, caster->GetGUID()))
             {
-                disease->RefreshDuration();
+                RefreshDisease(disease);
                 if (Aura const* talons = caster->GetAuraOfRankedSpell(SPELL_DK_ICY_TALONS_TALENT_R1))
                     caster->CastSpell(caster, talons->GetSpellInfo()->Effects[EFFECT_0].TriggerSpell, true);
             }
 
+            // Ebon Plague / Crypt Fever only carry damage taken multipliers, nothing to recalculate
             if (Aura* disease = target->GetAuraOfRankedSpell(SPELL_DK_EBON_PLAGUE_R1, caster->GetGUID()))
                 disease->RefreshDuration();
             else if (Aura* disease = target->GetAuraOfRankedSpell(SPELL_DK_CRYPT_FEVER_R1, caster->GetGUID()))
@@ -2056,16 +2066,19 @@ class spell_dk_presence : public AuraScript
 class RaiseDeadCheck
 {
 public:
-    explicit RaiseDeadCheck(Player const* caster) : _caster(caster) { }
+    explicit RaiseDeadCheck(Player const* caster, Spell const* spell) : _caster(caster), _spell(spell) { }
 
     bool operator()(WorldObject* obj) const
     {
         if (Unit* target = obj->ToUnit())
         {
+            // The core runs CheckEffectTarget (line of sight) after this hook; a corpse it drops there would leave the
+            // spell with no target, so no ghoul would rise and nothing would end Raise Dead's cooldown hold.
             if (!target->IsAlive()
                     && _caster->isHonorOrXPTarget(target)
                     && target->GetCreatureType() == CREATURE_TYPE_HUMANOID
-                    && target->GetDisplayId() == target->GetNativeDisplayId())
+                    && target->GetDisplayId() == target->GetNativeDisplayId()
+                    && _spell->CheckEffectTarget(target, EFFECT_1))
                 return false;
         }
 
@@ -2074,6 +2087,7 @@ public:
 
 private:
     Player const* _caster;
+    Spell const* _spell;
 };
 
 // 46584 - Raise Dead
@@ -2132,7 +2146,7 @@ class spell_dk_raise_dead : public SpellScript
 
     void CheckTargets(std::list<WorldObject*>& targets)
     {
-        targets.remove_if(RaiseDeadCheck(GetCaster()->ToPlayer()));
+        targets.remove_if(RaiseDeadCheck(GetCaster()->ToPlayer(), GetSpell()));
 
         if (targets.empty())
         {
@@ -2180,7 +2194,13 @@ class spell_dk_raise_dead : public SpellScript
         targets.SetDst(*GetHitUnit());
 
         GetCaster()->CastSpell(targets, spellInfo, nullptr, TRIGGERED_FULL_MASK, nullptr, nullptr, GetCaster()->GetGUID());
-        GetCaster()->ToPlayer()->RemoveSpellCooldown(GetSpellInfo()->Id, true);
+    }
+
+    void OverrideCooldown()
+    {
+        // The pet ghoul's SetMinion runs before its created-by spell is set, so it can't hold Raise Dead on this cast.
+        // Holding the shared category here makes the ghoul's cooldown event also release and start Raise Dead's.
+        GetCaster()->GetSpellHistory()->StartCooldown(GetSpellInfo(), 0, nullptr, true);
     }
 
     void Register() override
@@ -2191,6 +2211,7 @@ class spell_dk_raise_dead : public SpellScript
         OnCast += SpellCastFn(spell_dk_raise_dead::ConsumeReagents);
         OnEffectHitTarget += SpellEffectFn(spell_dk_raise_dead::HandleRaiseDead, EFFECT_1, SPELL_EFFECT_SCRIPT_EFFECT);
         OnEffectHitTarget += SpellEffectFn(spell_dk_raise_dead::HandleRaiseDead, EFFECT_2, SPELL_EFFECT_DUMMY);
+        AfterCast += SpellCastFn(spell_dk_raise_dead::OverrideCooldown);
     }
 
 private:
@@ -2739,11 +2760,13 @@ class spell_dk_rime : public AuraScript
         if (!player)
             return;
 
-        // Reset cooldown of Howling Blast (all ranks)
+        // Reset cooldown of Howling Blast (all ranks). The clear is sent even with no cooldown to reset:
+        // it is what makes the client redraw a rune-recharge sweep that Freezing Fog has made obsolete.
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(SPELL_DK_HOWLING_BLAST_R1);
         while (spellInfo)
         {
-            player->RemoveSpellCooldown(spellInfo->Id, true);
+            player->GetSpellHistory()->ResetCooldown(spellInfo->Id);
+            player->SendClearCooldown(spellInfo->Id, player);
             spellInfo = spellInfo->GetNextRankSpell();
         }
     }
@@ -2751,7 +2774,9 @@ class spell_dk_rime : public AuraScript
     void Register() override
     {
         DoCheckProc += AuraCheckProcFn(spell_dk_rime::CheckProc);
-        OnEffectProc += AuraEffectProcFn(spell_dk_rime::HandleProc, EFFECT_1, SPELL_AURA_PROC_TRIGGER_SPELL);
+        // After Freezing Fog is applied: the client redraws Howling Blast's cooldown on the reset, and only
+        // shows it ready once the free-cost modifier is already there.
+        AfterEffectProc += AuraEffectProcFn(spell_dk_rime::HandleProc, EFFECT_1, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
 
@@ -2897,7 +2922,7 @@ class spell_dk_glyph_of_death_grip : public AuraScript
     {
         PreventDefaultAction();
         if (Player* player = eventInfo.GetActor()->ToPlayer())
-            player->RemoveSpellCooldown(SPELL_DK_DEATH_GRIP_INITIAL, true);
+            player->GetSpellHistory()->ResetCooldown(SPELL_DK_DEATH_GRIP_INITIAL, true);
     }
 
     void Register() override
@@ -2987,7 +3012,7 @@ class spell_dk_pvp_4p_bonus : public AuraScript
         if (!spellInfo)
             return false;
 
-        return (spellInfo->GetAllEffectsMechanicMask() & ((1 << MECHANIC_ROOT) | (1 << MECHANIC_SNARE))) != 0;
+        return (spellInfo->GetAllEffectsMechanicMask() & ((1ULL << MECHANIC_ROOT) | (1ULL << MECHANIC_SNARE))) != 0;
     }
 
     void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
@@ -3017,7 +3042,6 @@ void AddSC_deathknight_spell_scripts()
     RegisterSpellScript(spell_dk_improved_blood_presence_triggered);
     RegisterSpellScript(spell_dk_wandering_plague_aura);
     RegisterSpellScript(spell_dk_rune_of_the_fallen_crusader);
-    RegisterSpellScript(spell_dk_bone_shield);
     RegisterSpellScript(spell_dk_hungering_cold);
     RegisterSpellScript(spell_dk_blood_caked_blade);
     RegisterSpellScript(spell_dk_dancing_rune_weapon);

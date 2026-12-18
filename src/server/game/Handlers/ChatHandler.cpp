@@ -32,7 +32,9 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "ScriptMgr.h"
+#include "SocialMgr.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "Util.h"
@@ -103,7 +105,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             }
         }
 
-        if (!foundAura)
+        if (!foundAura && !sScriptMgr->OnPlayerCanSpeakUnlearnedLanguage(sender, type, lang))
         {
             ChatHandler(this).SendNotification(LANG_NOT_LEARNED_LANGUAGE);
             recvData.rfinish();
@@ -111,8 +113,20 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
         }
     }
 
+    // Trial accounts cannot speak in chat channels or guild/officer chat. Whisper is handled later.
+    // Addon traffic (LANG_ADDON) is excluded; it carries the Warden Lua check response over guild chat.
+    if (sWorld->getBoolConfig(CONFIG_TRIAL_RESTRICTION_CHAT) && IsTrialAccount() && lang != LANG_ADDON
+        && (type == CHAT_MSG_CHANNEL || type == CHAT_MSG_GUILD || type == CHAT_MSG_OFFICER))
+    {
+        WorldPacket data;
+        ChatHandler::BuildChatPacket(data, CHAT_MSG_RESTRICTED, LANG_UNIVERSAL, sender, sender, "");
+        SendPacket(&data);
+        recvData.rfinish();
+        return;
+    }
+
     // pussywizard: chatting on most chat types requires 2 hours played to prevent spam/abuse
-    if (AccountMgr::IsPlayerAccount(GetSecurity()))
+    if (!HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHAT_CHANNEL_REQ))
     {
         switch (type)
         {
@@ -251,19 +265,19 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
         case CHAT_MSG_RAID_WARNING:
         case CHAT_MSG_BATTLEGROUND:
         case CHAT_MSG_BATTLEGROUND_LEADER:
-            msg = recvData.ReadCString(lang != LANG_ADDON);
+            msg = recvData.ReadCString(false);
             break;
         case CHAT_MSG_WHISPER:
             recvData >> to;
-            msg = recvData.ReadCString(lang != LANG_ADDON);
+            msg = recvData.ReadCString(false);
             break;
         case CHAT_MSG_CHANNEL:
             recvData >> channel;
-            msg = recvData.ReadCString(lang != LANG_ADDON);
+            msg = recvData.ReadCString(false);
             break;
         case CHAT_MSG_AFK:
         case CHAT_MSG_DND:
-            msg = recvData.ReadCString(lang != LANG_ADDON);
+            msg = recvData.ReadCString(false);
             ignoreChecks = true;
             break;
     }
@@ -277,6 +291,11 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
     // pussywizard:
     if (msg.length() > 255 || (lang != LANG_ADDON && msg.find("|0") != std::string::npos))
         return;
+
+    // The client truncates outgoing chat text at 255 bytes without checking UTF-8 boundaries,
+    // which can leave an incomplete trailing sequence; trim that tail and reject any other invalid UTF-8.
+    if (lang != LANG_ADDON && !ChatHandler::TrimTrailingIncompleteUtf8(msg))
+        throw ByteBufferInvalidValueException("string", msg.c_str());
 
     if (!ignoreChecks)
     {
@@ -335,13 +354,10 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             msg.erase(end, msg.end());
         }
 
-        // mod_playerbots: skip validation for playerbots module
-        auto playerbotsHyperlink = msg.find("Hfound:") != std::string::npos;
-        if (!playerbotsHyperlink)
+        // Validate hyperlinks
+        if (!ValidateHyperlinksAndMaybeKick(msg))
         {
-            // Validate hyperlinks
-            if (!ValidateHyperlinksAndMaybeKick(msg))
-                return;
+            return;
         }
     }
 
@@ -385,8 +401,8 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                 }
 
                 Player* receiver = ObjectAccessor::FindPlayerByName(to, false);
-                bool senderIsPlayer = AccountMgr::IsPlayerAccount(GetSecurity());
-                bool receiverIsPlayer = AccountMgr::IsPlayerAccount(receiver ? receiver->GetSession()->GetSecurity() : SEC_PLAYER);
+                bool senderIsPlayer = !HasPermission(rbac::RBAC_PERM_TWO_SIDE_INTERACTION_CHAT);
+                bool receiverIsPlayer = receiver ? !receiver->GetSession()->HasPermission(rbac::RBAC_PERM_TWO_SIDE_INTERACTION_CHAT) : true;
 
                 if (sender->GetLevel() < sWorld->getIntConfig(CONFIG_CHAT_WHISPER_LEVEL_REQ) && receiver != sender && receiver && !receiver->IsGameMaster())
                 {
@@ -394,9 +410,20 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                     return;
                 }
 
-                if (!receiver || (senderIsPlayer && !receiverIsPlayer && !receiver->isAcceptWhispers() && !receiver->IsInWhisperWhiteList(sender->GetGUID())))
+                if (!receiver || (lang != LANG_ADDON && !receiver->isAcceptWhispers() && receiver->GetSession()->HasPermission(rbac::RBAC_PERM_CAN_FILTER_WHISPERS) && !receiver->IsInWhisperWhiteList(sender->GetGUID())))
                 {
                     SendPlayerNotFoundNotice(to);
+                    return;
+                }
+
+                // Trial accounts can only whisper players who have them on their friend list, or players who whispered them first.
+                if (sWorld->getBoolConfig(CONFIG_TRIAL_RESTRICTION_CHAT) && IsTrialAccount() && receiver != sender
+                    && !receiver->GetSocial()->HasFriend(sender->GetGUID())
+                    && !sender->IsInWhisperWhiteList(receiver->GetGUID()))
+                {
+                    WorldPacket data;
+                    ChatHandler::BuildChatPacket(data, CHAT_MSG_RESTRICTED, LANG_UNIVERSAL, sender, sender, "");
+                    SendPacket(&data);
                     return;
                 }
 
@@ -407,7 +434,6 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                         return;
                     }
 
-                // pussywizard: optimization
                 if (GetPlayer()->HasAura(1852) && !receiver->IsGameMaster())
                 {
                     ChatHandler(this).SendNotification(LANG_GM_SILENCE, GetPlayer()->GetName());
@@ -415,8 +441,14 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
                 }
 
                 // If player is a Gamemaster and doesn't accept whisper, we auto-whitelist every player that the Gamemaster is talking to
-                if (!senderIsPlayer && !sender->isAcceptWhispers() && !sender->IsInWhisperWhiteList(receiver->GetGUID()))
+                // We also do that if a player is under the required level for whispers.
+                if (receiver->GetLevel() < sWorld->getIntConfig(CONFIG_CHAT_WHISPER_LEVEL_REQ) ||
+                    (HasPermission(rbac::RBAC_PERM_CAN_FILTER_WHISPERS) && !sender->isAcceptWhispers() && !sender->IsInWhisperWhiteList(receiver->GetGUID())))
                     sender->AddWhisperWhiteList(receiver->GetGUID());
+
+                // Allow a trial-account recipient to whisper back without being on the sender's friend list.
+                if (receiver->GetSession()->IsTrialAccount() && !receiver->IsInWhisperWhiteList(sender->GetGUID()))
+                    receiver->AddWhisperWhiteList(sender->GetGUID());
 
                 GetPlayer()->Whisper(msg, Language(lang), receiver);
             }
@@ -513,13 +545,21 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
         case CHAT_MSG_RAID_WARNING:
             {
                 Group* group = GetPlayer()->GetGroup();
-                if (!group || !group->isRaidGroup() || !(group->IsLeader(GetPlayer()->GetGUID()) || group->IsAssistant(GetPlayer()->GetGUID())) || group->isBGGroup())
+                if (!group || !group->isRaidGroup())
+                {
+                    WorldPacket data(SMSG_CHAT_NOT_IN_PARTY, 4);
+                    data << uint32(CHAT_MSG_RAID_WARNING);
+                    SendPacket(&data);
+                    return;
+                }
+
+                if (!(group->IsLeader(GetPlayer()->GetGUID()) || group->IsAssistant(GetPlayer()->GetGUID())))
                     return;
 
                 if (!sScriptMgr->OnPlayerCanUseChat(GetPlayer(), type, lang, msg, group))
                     return;
 
-                // In battleground, raid warning is sent only to players in battleground - code is ok
+                // In battleground, raid warning is sent only to players in battleground
                 WorldPacket data;
                 ChatHandler::BuildChatPacket(data, CHAT_MSG_RAID_WARNING, Language(lang), sender, nullptr, msg);
                 group->BroadcastPacket(&data, false);
@@ -557,7 +597,7 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             break;
         case CHAT_MSG_CHANNEL:
             {
-                if (AccountMgr::IsPlayerAccount(GetSecurity()))
+                if (!HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHAT_CHANNEL_REQ))
                 {
                     if (sender->GetLevel() < sWorld->getIntConfig(CONFIG_CHAT_CHANNEL_LEVEL_REQ))
                     {
@@ -580,28 +620,40 @@ void WorldSession::HandleMessagechatOpcode(WorldPacket& recvData)
             break;
         case CHAT_MSG_AFK:
             {
-                if (!sender->IsInCombat())
+                if (sender->isAFK())                           // Already AFK
                 {
-                    if (sender->isAFK())                       // Already AFK
+                    if (msg.empty())
+                        sender->ToggleAFK();                   // Remove AFK
+                    else if (!sender->IsInCombat())
+                        sender->autoReplyMsg = msg;            // Update message
+                    else
                     {
-                        if (msg.empty())
-                            sender->ToggleAFK();               // Remove AFK
-                        else
-                            sender->autoReplyMsg = msg;        // Update message
+                        ChatHandler(this).SendNotification(LANG_YOU_IN_COMBAT);
+                        break;
                     }
-                    else                                        // New AFK mode
-                    {
-                        sender->autoReplyMsg = msg.empty() ? GetAcoreString(LANG_PLAYER_AFK_DEFAULT) : msg;
-
-                        if (sender->isDND())
-                            sender->ToggleDND();
-
-                        sender->ToggleAFK();
-                    }
-
-                    if (!sScriptMgr->OnPlayerCanUseChat(sender, type, lang, msg))
-                        return;
                 }
+                else                                           // New AFK mode
+                {
+                    if (msg.empty())
+                        break;
+
+                    if (sender->IsInCombat())
+                    {
+                        ChatHandler(this).SendNotification(LANG_YOU_IN_COMBAT);
+                        break;
+                    }
+
+                    sender->autoReplyMsg = msg;
+
+                    if (sender->isDND())
+                        sender->ToggleDND();
+
+                    sender->ToggleAFK();
+                }
+
+                if (!sScriptMgr->OnPlayerCanUseChat(sender, type, lang, msg))
+                    return;
+
                 break;
             }
         case CHAT_MSG_DND:
@@ -686,6 +738,18 @@ namespace Acore
 
 void WorldSession::HandleTextEmoteOpcode(WorldPacket& recvData)
 {
+    uint32 text_emote;
+    recvData >> text_emote;
+
+    constexpr uint32 readyEmote = 126;
+
+    // Handle confirmation redirect when the player types "/ready" after the new node becomes available for redirection.
+    if (text_emote == readyEmote && GetPlayer()->GetMap()->IsPlayerRedirectKickTimerActive())
+    {
+        HandleTC9PrepareForRedirect(recvData);
+        return;
+    }
+
     if (!GetPlayer()->IsAlive())
         return;
 
@@ -701,10 +765,9 @@ void WorldSession::HandleTextEmoteOpcode(WorldPacket& recvData)
     if (GetPlayer()->IsSpectator())
         return;
 
-    uint32 text_emote, emoteNum;
+    uint32 emoteNum;
     ObjectGuid guid;
 
-    recvData >> text_emote;
     recvData >> emoteNum;
     recvData >> guid;
 

@@ -82,6 +82,17 @@ WorldPacket const* WorldPackets::Misc::MinimapPing::Write()
     return &_worldPacket;
 }
 
+void WorldPackets::Misc::WorldTeleport::Read()
+{
+    _worldPacket >> Time;
+    _worldPacket >> MapID;
+    _worldPacket >> TransportGuid;
+    _worldPacket >> PositionX;
+    _worldPacket >> PositionY;
+    _worldPacket >> PositionZ;
+    _worldPacket >> Orientation;
+}
+
 void WorldPackets::Misc::RandomRollClient::Read()
 {
     _worldPacket >> Min;
@@ -149,14 +160,14 @@ void WorldPackets::Misc::Complain::Read()
     {
     case 0:
         _worldPacket >> Unk1; // const 0
-        _worldPacket >> Unk2; // probably mail id
-        _worldPacket >> Unk3; // const 0
+        _worldPacket >> MailIdOrMessageType; // probably mail id
+        _worldPacket >> ChannelId; // const 0
         break;
     case 1:
         _worldPacket >> Unk1; // probably language
-        _worldPacket >> Unk2; // message type?
-        _worldPacket >> Unk3; // probably channel id
-        _worldPacket >> Unk4; // unk random value
+        _worldPacket >> MailIdOrMessageType;
+        _worldPacket >> ChannelId;
+        _worldPacket >> SecondsSinceMessage;
         _worldPacket >> Description; // spam description string (messagetype, channel name, player name, message)
         break;
     }
@@ -164,7 +175,16 @@ void WorldPackets::Misc::Complain::Read()
 
 WorldPacket const* WorldPackets::Misc::ComplainResult::Write()
 {
-    _worldPacket << Unk;
+    _worldPacket << Status;
+    _worldPacket << Result;
+
+    return &_worldPacket;
+}
+
+WorldPacket const* WorldPackets::Misc::PlayTimeWarning::Write()
+{
+    _worldPacket << Flag;
+    _worldPacket << PlayTimeRemaining;
 
     return &_worldPacket;
 }

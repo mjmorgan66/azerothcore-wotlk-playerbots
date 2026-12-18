@@ -53,12 +53,7 @@ const Position startPath[WAYPOINTS_COUNT] =
 struct boss_captain_skarloc : public BossAI
 {
     boss_captain_skarloc(Creature* creature) : BossAI(creature, DATA_CAPTAIN_SKARLOC), summons(me)
-    {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
+    {    }
 
     SummonList summons;
     bool _spawnedAdds;
@@ -161,9 +156,9 @@ struct boss_captain_skarloc : public BossAI
         }
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         DoCastSelf(SPELL_DEVOTION_AURA);
         scheduler.Schedule(15s, [this](TaskContext context)
         {

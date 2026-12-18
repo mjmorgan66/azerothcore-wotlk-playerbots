@@ -27,6 +27,7 @@
 #include "Vehicle.h"
 #include "WorldPacket.h"
 #include "WorldStatePackets.h"
+#include <iterator>
 
 void BattlegroundICScore::BuildObjectivesBlock(WorldPacket& data)
 {
@@ -384,7 +385,8 @@ bool BattlegroundIC::UpdatePlayerScore(Player* player, uint32 type, uint32 value
 
 void BattlegroundIC::FillInitialWorldStates(WorldPackets::WorldState::InitWorldStates& packet)
 {
-    packet.Worldstates.reserve(4+MAX_FORTRESS_GATES_SPAWNS+MAX_NODE_TYPES+1);
+    packet.Worldstates.reserve(packet.Worldstates.size() + 4 + MAX_FORTRESS_GATES_SPAWNS * 2
+        + MAX_NODE_TYPES * std::size(nodePoint[0].worldStates));
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_ALLIANCE_REINFORCEMENT_SET, 1);
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_HORDE_REINFORCEMENT_SET, 1);
     packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_ALLIANCE_REINFORCEMENT, factionReinforcements[TEAM_ALLIANCE]);
@@ -392,14 +394,16 @@ void BattlegroundIC::FillInitialWorldStates(WorldPackets::WorldState::InitWorldS
 
     for (uint8 i = 0; i < MAX_FORTRESS_GATES_SPAWNS; ++i)
     {
-        uint32 uws = GetWorldStateFromGateEntry(BG_IC_ObjSpawnlocs[i].entry, (GateStatus[GetGateIDFromEntry(BG_IC_ObjSpawnlocs[i].entry)] == BG_IC_GATE_DESTROYED));
-        packet.Worldstates.emplace_back(uws, 1);
+        uint32 entry = BG_IC_ObjSpawnlocs[i].entry;
+        bool destroyed = GateStatus[GetGateIDFromEntry(entry)] == BG_IC_GATE_DESTROYED;
+        packet.Worldstates.emplace_back(GetWorldStateFromGateEntry(entry, false), !destroyed);
+        packet.Worldstates.emplace_back(GetWorldStateFromGateEntry(entry, true), destroyed);
     }
 
-    for (uint8 i = 0; i < MAX_NODE_TYPES; ++i)
-        packet.Worldstates.emplace_back(nodePoint[i].worldStates[nodePoint[i].nodeState], 1);
-
-    packet.Worldstates.emplace_back(WORLD_STATE_BATTLEGROUND_IC_HORDE_REINFORCEMENT_SET, 1);
+    // Clear inactive icons too: the client can retain world states from a previous match.
+    for (ICNodePoint const& node : nodePoint)
+        for (uint32 worldState : node.worldStates)
+            packet.Worldstates.emplace_back(worldState, worldState == node.worldStates[node.nodeState]);
 }
 
 bool BattlegroundIC::SetupBattleground()
@@ -744,6 +748,38 @@ void BattlegroundIC::HandleContestedNodes(ICNodePoint* nodePoint)
             (*itr)->GetVehicleKit()->RemoveAllPassengers();
             (*itr)->SetUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
         }
+    }
+    else if (nodePoint->nodeType == NODE_TYPE_DOCKS)
+    {
+        auto removeUnusedVehicles = [&](uint8 baseType, uint8 count)
+        {
+            for (uint8 i = 0; i < count; ++i)
+            {
+                uint8 type = baseType + i;
+                if (Creature* vehicle = GetBgMap()->GetCreature(BgCreatures[type]))
+                {
+                    if (Vehicle* veh = vehicle->GetVehicleKit())
+                        if (!veh->IsVehicleInUse())
+                        {
+                            respawnMap.erase(vehicle->GetGUID());
+                            DelCreature(type);
+                        }
+                }
+            }
+        };
+
+        uint8 glaiveBase = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_GLAIVE_THROWER_1_H : BG_IC_NPC_GLAIVE_THROWER_1_A);
+        removeUnusedVehicles(glaiveBase, MAX_GLAIVE_THROWERS_SPAWNS_PER_FACTION);
+
+        uint8 catapultBase = (nodePoint->faction == TEAM_ALLIANCE ? BG_IC_NPC_CATAPULT_1_H : BG_IC_NPC_CATAPULT_1_A);
+        removeUnusedVehicles(catapultBase, MAX_CATAPULTS_SPAWNS_PER_FACTION);
+    }
+    else if (nodePoint->nodeType == NODE_TYPE_REFINERY || nodePoint->nodeType == NODE_TYPE_QUARRY)
+    {
+        // nodePoint->faction is the assaulting team (set before this call);
+        // remove the siege damage buff from the team that previously controlled the node.
+        uint32 auraSpellId = (nodePoint->nodeType == NODE_TYPE_REFINERY) ? SPELL_OIL_REFINERY : SPELL_QUARRY;
+        RemoveAuraOnTeam(auraSpellId, GetOtherTeamId(nodePoint->faction));
     }
     else if (nodePoint->nodeType == NODE_TYPE_WORKSHOP)
     {

@@ -16,6 +16,7 @@
  */
 
 #include "CalendarPackets.h"
+#include "Packet.h"
 
 void WorldPackets::Calendar::GetEvent::Read()
 {
@@ -36,6 +37,7 @@ void WorldPackets::Calendar::ArenaTeam::Read()
 
 void WorldPackets::Calendar::CalendarComplain::Read()
 {
+    _worldPacket >> InviterGuid;
     _worldPacket >> EventId;
-    _worldPacket >> ComplainGuid;
+    _worldPacket >> InviteId;
 }

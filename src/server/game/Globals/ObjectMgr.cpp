@@ -33,6 +33,7 @@
 #include "GossipDef.h"
 #include "GroupMgr.h"
 #include "GuildMgr.h"
+#include "ItemEnchantmentMgr.h"
 #include "LFGMgr.h"
 #include "Log.h"
 #include "MapMgr.h"
@@ -54,8 +55,6 @@
 #include "World.h"
 #include <boost/algorithm/string.hpp>
 #include <numeric>
-
-#include "ItemEnchantmentMgr.h"
 
 ScriptMapMap sSpellScripts;
 ScriptMapMap sEventScripts;
@@ -310,6 +309,10 @@ ObjectMgr::ObjectMgr():
     {
         _playerClassInfo[i] = nullptr;
     }
+
+    // Initialize default spawn groups
+    _spawnGroupDataStore[0] = {0, "Default Group", SPAWNGROUP_MAP_UNSET, SpawnGroupFlags(SPAWNGROUP_FLAG_SYSTEM)};
+    _spawnGroupDataStore[1] = {1, "Legacy Group", SPAWNGROUP_MAP_UNSET, SpawnGroupFlags(SPAWNGROUP_FLAG_SYSTEM | SPAWNGROUP_FLAG_COMPATIBILITY_MODE)};
 }
 
 ObjectMgr::~ObjectMgr()
@@ -522,18 +525,18 @@ void ObjectMgr::LoadCreatureTemplates()
 
 //                                                        0      1                   2                   3                   4            5            6     7        8
     QueryResult result = WorldDatabase.Query("SELECT entry, difficulty_entry_1, difficulty_entry_2, difficulty_entry_3, KillCredit1, KillCredit2, name, subname, IconName, "
-//                        9               10        11        12   13       14       15          16         17          18            19               20     21      22
-                         "gossip_menu_id, minlevel, maxlevel, exp, faction, npcflag, speed_walk, speed_run, speed_swim, speed_flight, detection_range, scale, `rank`, dmgschool, "
-//                        23              24              25               26            27             28          29          30           31            32
+//                        9               10        11        12   13       14       15          16         17          18            19               20      21
+                         "gossip_menu_id, minlevel, maxlevel, exp, faction, npcflag, speed_walk, speed_run, speed_swim, speed_flight, detection_range, `rank`, dmgschool, "
+//                        22              23              24               25            26             27          28          29           30            31
                          "DamageModifier, BaseAttackTime, RangeAttackTime, BaseVariance, RangeVariance, unit_class, unit_flags, unit_flags2, dynamicflags, family, "
-//                        33    34          35      36              37
+//                        32    33          34      35              36
                          "type, type_flags, lootid, pickpocketloot, skinloot, "
-//                        38              39         40       41       42      43            44          45        46          47
+//                        37              38         39       40       41      42            43          44        45          46
                          "PetSpellDataId, VehicleId, mingold, maxgold, AIName, MovementType, ctm.Ground, ctm.Swim, ctm.Flight, ctm.Rooted, "
-//                        48         49          50                         51           52              53            54             55                  56            57          58           59
-                         "ctm.Chase, ctm.Random, ctm.InteractionPauseTimer, HoverHeight, HealthModifier, ManaModifier, ArmorModifier, ExperienceModifier, RacialLeader, movementId, RegenHealth, mechanic_immune_mask, "
-//                        60                        61           62
-                         "spell_school_immune_mask, flags_extra, ScriptName "
+//                        47         48          49                         50           51              52            53             54                  55            56          57
+                         "ctm.Chase, ctm.Random, ctm.InteractionPauseTimer, HoverHeight, HealthModifier, ManaModifier, ArmorModifier, ExperienceModifier, RacialLeader, movementId, RegenHealth, "
+//                       58                     59           60
+                         "CreatureImmunitiesId, flags_extra, ScriptName "
                          "FROM creature_template ct LEFT JOIN creature_template_movement ctm ON ct.entry = ctm.CreatureId ORDER BY entry DESC;");
 
     if (!result)
@@ -619,24 +622,23 @@ void ObjectMgr::LoadCreatureTemplate(Field* fields, bool triggerHook)
     creatureTemplate.speed_swim       = fields[17].Get<float>();
     creatureTemplate.speed_flight     = fields[18].Get<float>();
     creatureTemplate.detection_range  = fields[19].Get<float>();
-    creatureTemplate.scale            = fields[20].Get<float>();
-    creatureTemplate.rank             = uint32(fields[21].Get<uint8>());
-    creatureTemplate.dmgschool        = uint32(fields[22].Get<int8>());
-    creatureTemplate.DamageModifier   = fields[23].Get<float>();
-    creatureTemplate.BaseAttackTime   = fields[24].Get<uint32>();
-    creatureTemplate.RangeAttackTime  = fields[25].Get<uint32>();
-    creatureTemplate.BaseVariance     = fields[26].Get<float>();
-    creatureTemplate.RangeVariance    = fields[27].Get<float>();
-    creatureTemplate.unit_class       = uint32(fields[28].Get<uint8>());
-    creatureTemplate.unit_flags       = fields[29].Get<uint32>();
-    creatureTemplate.unit_flags2      = fields[30].Get<uint32>();
-    creatureTemplate.dynamicflags     = fields[31].Get<uint32>();
-    creatureTemplate.family           = uint32(fields[32].Get<uint8>());
-    creatureTemplate.type             = uint32(fields[33].Get<uint8>());
-    creatureTemplate.type_flags       = fields[34].Get<uint32>();
-    creatureTemplate.lootid           = fields[35].Get<uint32>();
-    creatureTemplate.pickpocketLootId = fields[36].Get<uint32>();
-    creatureTemplate.SkinLootId       = fields[37].Get<uint32>();
+    creatureTemplate.rank             = uint32(fields[20].Get<uint8>());
+    creatureTemplate.dmgschool        = uint32(fields[21].Get<int8>());
+    creatureTemplate.DamageModifier   = fields[22].Get<float>();
+    creatureTemplate.BaseAttackTime   = fields[23].Get<uint32>();
+    creatureTemplate.RangeAttackTime  = fields[24].Get<uint32>();
+    creatureTemplate.BaseVariance     = fields[25].Get<float>();
+    creatureTemplate.RangeVariance    = fields[26].Get<float>();
+    creatureTemplate.unit_class       = uint32(fields[27].Get<uint8>());
+    creatureTemplate.unit_flags       = fields[28].Get<uint32>();
+    creatureTemplate.unit_flags2      = fields[29].Get<uint32>();
+    creatureTemplate.dynamicflags     = fields[30].Get<uint32>();
+    creatureTemplate.family           = uint32(fields[31].Get<uint8>());
+    creatureTemplate.type             = uint32(fields[32].Get<uint8>());
+    creatureTemplate.type_flags       = fields[33].Get<uint32>();
+    creatureTemplate.lootid           = fields[34].Get<uint32>();
+    creatureTemplate.pickpocketLootId = fields[35].Get<uint32>();
+    creatureTemplate.SkinLootId       = fields[36].Get<uint32>();
 
     for (uint8 i = SPELL_SCHOOL_HOLY; i < MAX_SPELL_SCHOOL; ++i)
     {
@@ -648,49 +650,56 @@ void ObjectMgr::LoadCreatureTemplate(Field* fields, bool triggerHook)
         creatureTemplate.spells[i] = 0;
     }
 
-    creatureTemplate.PetSpellDataId = fields[38].Get<uint32>();
-    creatureTemplate.VehicleId      = fields[39].Get<uint32>();
-    creatureTemplate.mingold        = fields[40].Get<uint32>();
-    creatureTemplate.maxgold        = fields[41].Get<uint32>();
-    creatureTemplate.AIName         = fields[42].Get<std::string>();
-    creatureTemplate.MovementType   = uint32(fields[43].Get<uint8>());
-    if (!fields[44].IsNull())
+    creatureTemplate.PetSpellDataId = fields[37].Get<uint32>();
+    creatureTemplate.VehicleId      = fields[38].Get<uint32>();
+    creatureTemplate.mingold        = fields[39].Get<uint32>();
+    creatureTemplate.maxgold        = fields[40].Get<uint32>();
+    creatureTemplate.AIName         = fields[41].Get<std::string>();
+    creatureTemplate.MovementType   = uint32(fields[42].Get<uint8>());
+    if (!fields[43].IsNull())
     {
-        creatureTemplate.Movement.Ground = static_cast<CreatureGroundMovementType>(fields[44].Get<uint8>());
+        creatureTemplate.Movement.Ground = static_cast<CreatureGroundMovementType>(fields[43].Get<uint8>());
     }
 
-    creatureTemplate.Movement.Swim = fields[45].Get<bool>();
-    if (!fields[46].IsNull())
+    creatureTemplate.Movement.Swim = fields[44].Get<bool>();
+    if (!fields[45].IsNull())
     {
-        creatureTemplate.Movement.Flight = static_cast<CreatureFlightMovementType>(fields[46].Get<uint8>());
+        creatureTemplate.Movement.Flight = static_cast<CreatureFlightMovementType>(fields[45].Get<uint8>());
     }
 
-    creatureTemplate.Movement.Rooted = fields[47].Get<bool>();
+    creatureTemplate.Movement.Rooted = fields[46].Get<bool>();
+    if (!fields[47].IsNull())
+    {
+        creatureTemplate.Movement.Chase = static_cast<CreatureChaseMovementType>(fields[47].Get<uint8>());
+    }
     if (!fields[48].IsNull())
     {
-        creatureTemplate.Movement.Chase = static_cast<CreatureChaseMovementType>(fields[48].Get<uint8>());
+        creatureTemplate.Movement.Random = static_cast<CreatureRandomMovementType>(fields[48].Get<uint8>());
     }
     if (!fields[49].IsNull())
     {
-        creatureTemplate.Movement.Random = static_cast<CreatureRandomMovementType>(fields[49].Get<uint8>());
-    }
-    if (!fields[50].IsNull())
-    {
-        creatureTemplate.Movement.InteractionPauseTimer = fields[50].Get<uint32>();
+        creatureTemplate.Movement.InteractionPauseTimer = fields[49].Get<uint32>();
     }
 
-    creatureTemplate.HoverHeight           = fields[51].Get<float>();
-    creatureTemplate.ModHealth             = fields[52].Get<float>();
-    creatureTemplate.ModMana               = fields[53].Get<float>();
-    creatureTemplate.ModArmor              = fields[54].Get<float>();
-    creatureTemplate.ModExperience         = fields[55].Get<float>();
-    creatureTemplate.RacialLeader          = fields[56].Get<bool>();
-    creatureTemplate.movementId            = fields[57].Get<uint32>();
-    creatureTemplate.RegenHealth           = fields[58].Get<bool>();
-    creatureTemplate.MechanicImmuneMask    = fields[59].Get<uint32>();
-    creatureTemplate.SpellSchoolImmuneMask = fields[60].Get<uint8>();
-    creatureTemplate.flags_extra           = fields[61].Get<uint32>();
-    creatureTemplate.ScriptID              = GetScriptId(fields[62].Get<std::string>());
+    creatureTemplate.HoverHeight           = fields[50].Get<float>();
+    creatureTemplate.ModHealth             = fields[51].Get<float>();
+    creatureTemplate.ModMana               = fields[52].Get<float>();
+    creatureTemplate.ModArmor              = fields[53].Get<float>();
+    creatureTemplate.ModExperience         = fields[54].Get<float>();
+    creatureTemplate.RacialLeader          = fields[55].Get<bool>();
+    creatureTemplate.movementId            = fields[56].Get<uint32>();
+    creatureTemplate.RegenHealth           = fields[57].Get<bool>();
+    creatureTemplate.CreatureImmunitiesId  = fields[58].Get<int32>();
+    creatureTemplate.flags_extra           = fields[59].Get<uint32>();
+    creatureTemplate.ScriptID              = GetScriptId(fields[60].Get<std::string>());
+
+    // Warn about deprecated immunity flags that should be moved to `creature_immunities` table
+    if (creatureTemplate.flags_extra & CREATURE_FLAG_EXTRA_NO_TAUNT)
+        LOG_WARN("server.loading", "Creature (Entry: {}) has deprecated flags_extra bit NO_TAUNT (0x100) set. This will be migrated to the `creature_immunities` table in a future update.", entry);
+    if (creatureTemplate.flags_extra & CREATURE_FLAG_EXTRA_AVOID_AOE)
+        LOG_WARN("server.loading", "Creature (Entry: {}) has deprecated flags_extra bit AVOID_AOE (0x400000) set. This will be migrated to the `creature_immunities` table in a future update.", entry);
+    if (creatureTemplate.flags_extra & CREATURE_FLAG_EXTRA_IMMUNITY_KNOCKBACK)
+        LOG_WARN("server.loading", "Creature (Entry: {}) has deprecated flags_extra bit IMMUNITY_KNOCKBACK (0x40000000) set. This will be migrated to the `creature_immunities` table in a future update.", entry);
 
     // useful if the creature template load is being triggered from outside this class
     if (triggerHook)
@@ -1371,7 +1380,7 @@ void ObjectMgr::LoadGameObjectAddons()
 
         ObjectGuid::LowType guid = fields[0].Get<uint32>();
 
-        const GameObjectData* goData = GetGameObjectData(guid);
+        GameObjectData const* goData = GetGameObjectData(guid);
         if (!goData)
         {
             LOG_ERROR("sql.sql", "GameObject (GUID: {}) does not exist but has a record in `gameobject_addon`", guid);
@@ -1562,7 +1571,7 @@ void ObjectMgr::LoadCreatureMovementOverrides()
                                              "COALESCE(cmo.InteractionPauseTimer, ctm.InteractionPauseTimer) "
                                              "FROM creature_movement_override AS cmo "
                                              "LEFT JOIN creature AS c ON c.guid = cmo.SpawnId "
-                                             "LEFT JOIN creature_template_movement AS ctm ON ctm.CreatureId = c.id1");
+                                             "LEFT JOIN creature_template_movement AS ctm ON ctm.CreatureId = c.id");
     if (!result)
     {
         LOG_WARN("server.loading", ">> Loaded 0 creature movement overrides. DB table `creature_movement_override` is empty!");
@@ -1646,7 +1655,7 @@ CreatureModel const* ObjectMgr::ChooseDisplayId(CreatureTemplate const* cinfo, C
     return cinfo->GetFirstInvisibleModel();
 }
 
-void ObjectMgr::ChooseCreatureFlags(const CreatureTemplate* cinfo, uint32& npcflag, uint32& unit_flags, uint32& dynamicflags, const CreatureData* data /*= nullptr*/)
+void ObjectMgr::ChooseCreatureFlags(CreatureTemplate const* cinfo, uint32& npcflag, uint32& unit_flags, uint32& dynamicflags, CreatureData const* data /*= nullptr*/)
 {
     npcflag = cinfo->npcflag;
     unit_flags = cinfo->unit_flags;
@@ -1885,7 +1894,10 @@ uint32 ObjectMgr::GetModelForShapeshift(ShapeshiftForm form, Player* player) con
     else
         customizationID = player->GetByteValue(PLAYER_BYTES, 0); // Use Skin Color
 
-    auto itr = _playerShapeshiftModel.find(std::make_tuple(form, player->getRace(), customizationID, player->getGender()));
+    // getGender() tracks the active display model; real gender lives in PLAYER_BYTES_3
+    uint8 gender = player->GetByteValue(PLAYER_BYTES_3, PLAYER_BYTES_3_OFFSET_GENDER);
+
+    auto itr = _playerShapeshiftModel.find(std::make_tuple(form, player->getRace(), customizationID, gender));
     if (itr != _playerShapeshiftModel.end())
         return itr->second; // Explicit combination
 
@@ -1893,7 +1905,7 @@ uint32 ObjectMgr::GetModelForShapeshift(ShapeshiftForm form, Player* player) con
     if (itr != _playerShapeshiftModel.end())
         return itr->second; // Combination applied to both genders
 
-    itr = _playerShapeshiftModel.find(std::make_tuple(form, player->getRace(), 255, player->getGender()));
+    itr = _playerShapeshiftModel.find(std::make_tuple(form, player->getRace(), 255, gender));
     if (itr != _playerShapeshiftModel.end())
         return itr->second; // Default gender-dependent model
 
@@ -1934,7 +1946,7 @@ void ObjectMgr::LoadLinkedRespawn()
         {
             case CREATURE_TO_CREATURE:
                 {
-                    const CreatureData* slave = GetCreatureData(guidLow);
+                    CreatureData const* slave = GetCreatureData(guidLow);
                     if (!slave)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Creature (guid) {} not found in creature table", guidLow);
@@ -1942,7 +1954,7 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    const CreatureData* master = GetCreatureData(linkedGuidLow);
+                    CreatureData const* master = GetCreatureData(linkedGuidLow);
                     if (!master)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Creature (linkedGuid) {} not found in creature table", linkedGuidLow);
@@ -1965,13 +1977,13 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    guid = ObjectGuid::Create<HighGuid::Unit>(slave->id1, guidLow);
-                    linkedGuid = ObjectGuid::Create<HighGuid::Unit>(master->id1, linkedGuidLow);
+                    guid = ObjectGuid::Create<HighGuid::Unit>(slave->id, guidLow);
+                    linkedGuid = ObjectGuid::Create<HighGuid::Unit>(master->id, linkedGuidLow);
                     break;
                 }
             case CREATURE_TO_GO:
                 {
-                    const CreatureData* slave = GetCreatureData(guidLow);
+                    CreatureData const* slave = GetCreatureData(guidLow);
                     if (!slave)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Creature (guid) {} not found in creature table", guidLow);
@@ -1979,7 +1991,7 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    const GameObjectData* master = GetGameObjectData(linkedGuidLow);
+                    GameObjectData const* master = GetGameObjectData(linkedGuidLow);
                     if (!master)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Gameobject (linkedGuid) {} not found in gameobject table", linkedGuidLow);
@@ -2002,13 +2014,13 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    guid = ObjectGuid::Create<HighGuid::Unit>(slave->id1, guidLow);
+                    guid = ObjectGuid::Create<HighGuid::Unit>(slave->id, guidLow);
                     linkedGuid = ObjectGuid::Create<HighGuid::GameObject>(master->id, linkedGuidLow);
                     break;
                 }
             case GO_TO_GO:
                 {
-                    const GameObjectData* slave = GetGameObjectData(guidLow);
+                    GameObjectData const* slave = GetGameObjectData(guidLow);
                     if (!slave)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Gameobject (guid) {} not found in gameobject table", guidLow);
@@ -2016,7 +2028,7 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    const GameObjectData* master = GetGameObjectData(linkedGuidLow);
+                    GameObjectData const* master = GetGameObjectData(linkedGuidLow);
                     if (!master)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Gameobject (linkedGuid) {} not found in gameobject table", linkedGuidLow);
@@ -2045,7 +2057,7 @@ void ObjectMgr::LoadLinkedRespawn()
                 }
             case GO_TO_CREATURE:
                 {
-                    const GameObjectData* slave = GetGameObjectData(guidLow);
+                    GameObjectData const* slave = GetGameObjectData(guidLow);
                     if (!slave)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Gameobject (guid) {} not found in gameobject table", guidLow);
@@ -2053,7 +2065,7 @@ void ObjectMgr::LoadLinkedRespawn()
                         break;
                     }
 
-                    const CreatureData* master = GetCreatureData(linkedGuidLow);
+                    CreatureData const* master = GetCreatureData(linkedGuidLow);
                     if (!master)
                     {
                         LOG_ERROR("sql.sql", "LinkedRespawn: Creature (linkedGuid) {} not found in creature table", linkedGuidLow);
@@ -2077,7 +2089,7 @@ void ObjectMgr::LoadLinkedRespawn()
                     }
 
                     guid = ObjectGuid::Create<HighGuid::GameObject>(slave->id, guidLow);
-                    linkedGuid = ObjectGuid::Create<HighGuid::Unit>(master->id1, linkedGuidLow);
+                    linkedGuid = ObjectGuid::Create<HighGuid::Unit>(master->id, linkedGuidLow);
                     break;
                 }
         }
@@ -2096,7 +2108,7 @@ bool ObjectMgr::SetCreatureLinkedRespawn(ObjectGuid::LowType guidLow, ObjectGuid
         return false;
 
     CreatureData const* master = GetCreatureData(guidLow);
-    ObjectGuid guid = ObjectGuid::Create<HighGuid::Unit>(master->id1, guidLow);
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Unit>(master->id, guidLow);
 
     if (!linkedGuidLow) // we're removing the linking
     {
@@ -2127,7 +2139,7 @@ bool ObjectMgr::SetCreatureLinkedRespawn(ObjectGuid::LowType guidLow, ObjectGuid
         return false;
     }
 
-    ObjectGuid linkedGuid = ObjectGuid::Create<HighGuid::Unit>(slave->id1, linkedGuidLow);
+    ObjectGuid linkedGuid = ObjectGuid::Create<HighGuid::Unit>(slave->id, linkedGuidLow);
 
     _linkedRespawnStore[guid] = linkedGuid;
     WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_REP_CREATURE_LINKED_RESPAWN);
@@ -2308,11 +2320,11 @@ void ObjectMgr::LoadCreatures()
 {
     uint32 oldMSTime = getMSTime();
 
-    //                                                     0         1    2    3    4        5            6           7           8            9              10            11
-    QueryResult result = WorldDatabase.Query("SELECT creature.guid, id1, id2, id3, map, equipment_id, position_x, position_y, position_z, orientation, spawntimesecs, wander_distance, "
-                         //      12            13       14          15           16         17         18          19             20                 21                    22
+    //                                                     0         1   2        3            4           5           6            7              8             9
+    QueryResult result = WorldDatabase.Query("SELECT creature.guid, id, map, equipment_id, position_x, position_y, position_z, orientation, spawntimesecs, wander_distance, "
+                         //      10            11       12          13           14         15         16          17             18                 19                    20
                          "currentwaypoint, curhealth, curmana, MovementType, spawnMask, phaseMask, eventEntry, pool_entry, creature.npcflag, creature.unit_flags, creature.dynamicflags, "
-                         //       23
+                         //       21
                          "creature.ScriptName "
                          "FROM creature "
                          "LEFT OUTER JOIN game_event_creature ON creature.guid = game_event_creature.guid "
@@ -2343,57 +2355,38 @@ void ObjectMgr::LoadCreatures()
         Field* fields = result->Fetch();
 
         ObjectGuid::LowType spawnId     = fields[0].Get<uint32>();
-        uint32 id1                      = fields[1].Get<uint32>();
-        uint32 id2                      = fields[2].Get<uint32>();
-        uint32 id3                      = fields[3].Get<uint32>();
+        uint32 creatureId               = fields[1].Get<uint32>();
 
-        CreatureTemplate const* cInfo = GetCreatureTemplate(id1);
+        CreatureTemplate const* cInfo = GetCreatureTemplate(creatureId);
         if (!cInfo)
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non existing creature entry {} in id1 field, skipped.", spawnId, id1);
-            continue;
-        }
-        CreatureTemplate const* cInfo2 = GetCreatureTemplate(id2);
-        if (!cInfo2 && id2)
-        {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non existing creature entry {} in id2 field, skipped.", spawnId, id2);
-            continue;
-        }
-        CreatureTemplate const* cInfo3 = GetCreatureTemplate(id3);
-        if (!cInfo3 && id3)
-        {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non existing creature entry {} in id3 field, skipped.", spawnId, id3);
-            continue;
-        }
-        if (!id2 && id3)
-        {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with creature entry {} in id3 field but no entry in id2 field, skipped.", spawnId, id3);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non existing creature entry {} in `id` field, skipped.", spawnId, creatureId);
             continue;
         }
         CreatureData& data      = _creatureDataStore[spawnId];
-        data.id1                = id1;
-        data.id2                = id2;
-        data.id3                = id3;
-        data.mapid              = fields[4].Get<uint16>();
-        data.equipmentId        = fields[5].Get<int8>();
-        data.posX               = fields[6].Get<float>();
-        data.posY               = fields[7].Get<float>();
-        data.posZ               = fields[8].Get<float>();
-        data.orientation        = fields[9].Get<float>();
-        data.spawntimesecs      = fields[10].Get<uint32>();
-        data.wander_distance    = fields[11].Get<float>();
-        data.currentwaypoint    = fields[12].Get<uint32>();
-        data.curhealth          = fields[13].Get<uint32>();
-        data.curmana            = fields[14].Get<uint32>();
-        data.movementType       = fields[15].Get<uint8>();
-        data.spawnMask          = fields[16].Get<uint8>();
-        data.phaseMask          = fields[17].Get<uint32>();
-        int16 gameEvent         = fields[18].Get<int16>();
-        uint32 PoolId           = fields[19].Get<uint32>();
-        data.npcflag            = fields[20].Get<uint32>();
-        data.unit_flags         = fields[21].Get<uint32>();
-        data.dynamicflags       = fields[22].Get<uint32>();
-        data.ScriptId           = GetScriptId(fields[23].Get<std::string>());
+        data.spawnId            = spawnId;
+        data.id                 = creatureId;
+        data.mapid              = fields[2].Get<uint16>();
+        data.equipmentId        = fields[3].Get<int8>();
+        data.posX               = fields[4].Get<float>();
+        data.posY               = fields[5].Get<float>();
+        data.posZ               = fields[6].Get<float>();
+        data.orientation        = fields[7].Get<float>();
+        data.spawntimesecs      = fields[8].Get<uint32>();
+        data.wander_distance    = fields[9].Get<float>();
+        data.currentwaypoint    = fields[10].Get<uint32>();
+        data.curhealth          = fields[11].Get<uint32>();
+        data.curmana            = fields[12].Get<uint32>();
+        data.movementType       = fields[13].Get<uint8>();
+        data.spawnMask          = fields[14].Get<uint8>();
+        data.phaseMask          = fields[15].Get<uint32>();
+        int16 gameEvent         = fields[16].Get<int16>();
+        data.poolId             = fields[17].Get<uint32>();
+        data.npcflag            = fields[18].Get<uint32>();
+        data.unit_flags         = fields[19].Get<uint32>();
+        data.dynamicflags       = fields[20].Get<uint32>();
+        data.ScriptId           = GetScriptId(fields[21].Get<std::string>());
+        data.spawnGroupId       = 0;
 
         if (!data.ScriptId)
             data.ScriptId = cInfo->ScriptID;
@@ -2410,17 +2403,22 @@ void ObjectMgr::LoadCreatures()
             data.spawntimesecs = 14 * DAY;
 
         // Skip spawnMask check for transport maps
-        if (!_transportMaps.count(data.mapid) && data.spawnMask & ~spawnMasks[data.mapid])
-            LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {}) that have wrong spawn mask {} including not supported difficulty modes for map (Id: {}).",
-                spawnId, data.spawnMask, data.mapid);
+        if (!_transportMaps.count(data.mapid))
+        {
+            if (data.spawnMask & ~spawnMasks[data.mapid])
+                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {}) that have wrong spawn mask {} including not supported difficulty modes for map (Id: {}).",
+                    spawnId, data.spawnMask, data.mapid);
+        }
+        else
+            data.spawnGroupId = 1; // force compatibility group for transport spawns
 
         bool ok = true;
         for (uint32 diff = 0; diff < MAX_DIFFICULTY - 1 && ok; ++diff)
         {
-            if ((_difficultyEntries[diff].find(data.id1) != _difficultyEntries[diff].end()) || (_difficultyEntries[diff].find(data.id2) != _difficultyEntries[diff].end()) || (_difficultyEntries[diff].find(data.id3) != _difficultyEntries[diff].end()))
+            if (_difficultyEntries[diff].find(data.id) != _difficultyEntries[diff].end())
             {
-                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {}) that listed as difficulty {} template (Entries: {}, {}, {}) in `creature_template`, skipped.",
-                                 spawnId, diff + 1, data.id1, data.id2, data.id3);
+                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {}) that listed as difficulty {} template (Entry: {}) in `creature_template`, skipped.",
+                                 spawnId, diff + 1, data.id);
                 ok = false;
             }
         }
@@ -2430,35 +2428,35 @@ void ObjectMgr::LoadCreatures()
         // -1 random, 0 no equipment,
         if (data.equipmentId != 0)
         {
-            if ((!GetEquipmentInfo(data.id1, data.equipmentId)) || (data.id2 && !GetEquipmentInfo(data.id2, data.equipmentId))  || (data.id3 && !GetEquipmentInfo(data.id3, data.equipmentId)))
+            if (!GetEquipmentInfo(data.id, data.equipmentId))
             {
-                LOG_ERROR("sql.sql", "Table `creature` have creature (Entries: {}, {}, {}) one or more with equipment_id {} not found in table `creature_equip_template`, set to no equipment.",
-                    data.id1, data.id2, data.id3, data.equipmentId);
+                LOG_ERROR("sql.sql", "Table `creature` have creature (Entry: {}) with equipment_id {} not found in table `creature_equip_template`, set to no equipment.",
+                    data.id, data.equipmentId);
                 data.equipmentId = 0;
             }
         }
-        if (cInfo->HasFlagsExtra(CREATURE_FLAG_EXTRA_INSTANCE_BIND) || (data.id2 && cInfo2->HasFlagsExtra(CREATURE_FLAG_EXTRA_INSTANCE_BIND)) || (data.id3 && cInfo3->HasFlagsExtra(CREATURE_FLAG_EXTRA_INSTANCE_BIND)))
+        if (cInfo->HasFlagsExtra(CREATURE_FLAG_EXTRA_INSTANCE_BIND))
         {
             if (!mapEntry->IsDungeon())
-                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entries: {}, {}, {}) with a `creature_template`.`flags_extra` in one or more entries including CREATURE_FLAG_EXTRA_INSTANCE_BIND but creature are not in instance.",
-                    spawnId, data.id1, data.id2, data.id3);
+                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entry: {}) with `creature_template`.`flags_extra` including CREATURE_FLAG_EXTRA_INSTANCE_BIND but creature are not in instance.",
+                    spawnId, data.id);
         }
         if (data.movementType >= MAX_DB_MOTION_TYPE)
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with wrong movement generator type ({}), ignored and set to IDLE.", spawnId, data.id1, data.id2, data.id3, data.movementType);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with wrong movement generator type ({}), ignored and set to IDLE.", spawnId, data.id, data.movementType);
             data.movementType = IDLE_MOTION_TYPE;
         }
         if (data.wander_distance < 0.0f)
         {
-            LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entries: {}, {}, {}) with `wander_distance`< 0, set to 0.", spawnId, data.id1, data.id2, data.id3);
+            LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entry: {}) with `wander_distance`< 0, set to 0.", spawnId, data.id);
             data.wander_distance = 0.0f;
         }
         else if (data.movementType == RANDOM_MOTION_TYPE)
         {
             if (data.wander_distance == 0.0f)
             {
-                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entries: {}, {}, {}) with `MovementType`=1 (random movement) but with `wander_distance`=0, replace by idle movement type (0).",
-                    spawnId, data.id1, data.id2, data.id3);
+                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entry: {}) with `MovementType`=1 (random movement) but with `wander_distance`=0, replace by idle movement type (0).",
+                    spawnId, data.id);
                 data.movementType = IDLE_MOTION_TYPE;
             }
         }
@@ -2466,14 +2464,14 @@ void ObjectMgr::LoadCreatures()
         {
             if (data.wander_distance != 0.0f)
             {
-                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entries: {}, {}, {}) with `MovementType`=0 (idle) have `wander_distance`<>0, set to 0.", spawnId, data.id1, data.id2, data.id3);
+                LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entry: {}) with `MovementType`=0 (idle) have `wander_distance`<>0, set to 0.", spawnId, data.id);
                 data.wander_distance = 0.0f;
             }
         }
 
         if (data.phaseMask == 0)
         {
-            LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entries: {}, {}, {}) with `phaseMask`=0 (not visible for anyone), set to 1.", spawnId, data.id1, data.id2, data.id3);
+            LOG_ERROR("sql.sql", "Table `creature` have creature (SpawnId: {} Entry: {}) with `phaseMask`=0 (not visible for anyone), set to 1.", spawnId, data.id);
             data.phaseMask = 1;
         }
 
@@ -2491,12 +2489,79 @@ void ObjectMgr::LoadCreatures()
             WorldDatabase.Execute(stmt);
         }
 
-        // Add to grid if not managed by the game event or pool system
-        if (gameEvent == 0 && PoolId == 0)
+        // Add to grid if not managed by the game event. Pooled spawns are in
+        // the grid data too; the grid loader filters them by pool state.
+        if (gameEvent == 0)
             AddCreatureToGrid(spawnId, &data);
 
         ++count;
     } while (result->NextRow());
+
+    // Load alternate entries from creature_multispawn
+    QueryResult variantResult = WorldDatabase.Query("SELECT spawnId, entry FROM creature_multispawn ORDER BY spawnId");
+    if (variantResult)
+    {
+        uint32 variantCount = 0;
+        do
+        {
+            Field* fields = variantResult->Fetch();
+            ObjectGuid::LowType spawnId = fields[0].Get<uint32>();
+            uint32 entry = fields[1].Get<uint32>();
+
+            auto creatureDataIt = _creatureDataStore.find(spawnId);
+            if (creatureDataIt == _creatureDataStore.end())
+            {
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has entry for non-existing creature spawn (SpawnId: {}), skipped.", spawnId);
+                continue;
+            }
+
+            CreatureData* data = &creatureDataIt->second;
+
+            CreatureTemplate const* variantInfo = GetCreatureTemplate(entry);
+            if (!variantInfo)
+            {
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with non-existing creature entry {}, skipped.", spawnId, entry);
+                continue;
+            }
+
+            // Check difficulty entries for variant
+            bool diffOk = true;
+            for (uint32 diff = 0; diff < MAX_DIFFICULTY - 1 && diffOk; ++diff)
+            {
+                if (_difficultyEntries[diff].find(entry) != _difficultyEntries[diff].end())
+                {
+                    LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with entry {} listed as difficulty template in `creature_template`, skipped.",
+                        spawnId, entry);
+                    diffOk = false;
+                }
+            }
+            if (!diffOk)
+                continue;
+
+            // Validate equipment for variant entry
+            if (data->equipmentId != 0 && !GetEquipmentInfo(entry, data->equipmentId))
+            {
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with entry {} where equipment_id {} not found in `creature_equip_template`.",
+                    spawnId, entry, data->equipmentId);
+            }
+
+            // Populate id2/id3 fields
+            if (!data->id2)
+            {
+                data->id2 = entry;
+                ++variantCount;
+            }
+            else if (!data->id3)
+            {
+                data->id3 = entry;
+                ++variantCount;
+            }
+            else
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has more than 2 variant entries for creature (SpawnId: {}), extra entry {} skipped.", spawnId, entry);
+        } while (variantResult->NextRow());
+
+        LOG_INFO("server.loading", ">> Loaded {} creature spawn variants", variantCount);
+    }
 
     LOG_INFO("server.loading", ">> Loaded {} Creatures in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
@@ -2511,7 +2576,7 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
     if (data)
         return data;
 
-    QueryResult result = WorldDatabase.Query("SELECT creature.guid, id1, id2, id3, map, equipment_id, "
+    QueryResult result = WorldDatabase.Query("SELECT creature.guid, id, map, equipment_id, "
         "position_x, position_y, position_z, orientation, spawntimesecs, wander_distance, "
         "currentwaypoint, curhealth, curmana, MovementType, spawnMask, phaseMask, "
         "creature.npcflag, creature.unit_flags, creature.dynamicflags, creature.ScriptName "
@@ -2521,60 +2586,82 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
         return nullptr;
 
     Field* fields = result->Fetch();
-    uint32 id1 = fields[1].Get<uint32>();
-    uint32 id2 = fields[2].Get<uint32>();
-    uint32 id3 = fields[3].Get<uint32>();
+    uint32 creatureId = fields[1].Get<uint32>();
 
-    CreatureTemplate const* cInfo = GetCreatureTemplate(id1);
+    CreatureTemplate const* cInfo = GetCreatureTemplate(creatureId);
     if (!cInfo)
     {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non-existing creature entry {} in id1 field, skipped.", spawnId, id1);
-        return nullptr;
-    }
-
-    if (id2 && !GetCreatureTemplate(id2))
-    {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non-existing creature entry {} in id2 field, skipped.", spawnId, id2);
-        return nullptr;
-    }
-
-    if (id3 && !GetCreatureTemplate(id3))
-    {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non-existing creature entry {} in id3 field, skipped.", spawnId, id3);
-        return nullptr;
-    }
-
-    if (!id2 && id3)
-    {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with creature entry {} in id3 field but no entry in id2 field, skipped.", spawnId, id3);
+        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) with non-existing creature entry {} in `id` field, skipped.", spawnId, creatureId);
         return nullptr;
     }
 
     CreatureData& creatureData    = _creatureDataStore[spawnId];
-    creatureData.id1              = id1;
-    creatureData.id2              = id2;
-    creatureData.id3              = id3;
-    creatureData.mapid            = fields[4].Get<uint16>();
-    creatureData.equipmentId      = fields[5].Get<int8>();
-    creatureData.posX             = fields[6].Get<float>();
-    creatureData.posY             = fields[7].Get<float>();
-    creatureData.posZ             = fields[8].Get<float>();
-    creatureData.orientation      = fields[9].Get<float>();
-    creatureData.spawntimesecs    = fields[10].Get<uint32>();
-    creatureData.wander_distance  = fields[11].Get<float>();
-    creatureData.currentwaypoint  = fields[12].Get<uint32>();
-    creatureData.curhealth        = fields[13].Get<uint32>();
-    creatureData.curmana          = fields[14].Get<uint32>();
-    creatureData.movementType     = fields[15].Get<uint8>();
-    creatureData.spawnMask        = fields[16].Get<uint8>();
-    creatureData.phaseMask        = fields[17].Get<uint32>();
-    creatureData.npcflag          = fields[18].Get<uint32>();
-    creatureData.unit_flags       = fields[19].Get<uint32>();
-    creatureData.dynamicflags     = fields[20].Get<uint32>();
-    creatureData.ScriptId         = GetScriptId(fields[21].Get<std::string>());
+    creatureData.id               = creatureId;
+    creatureData.mapid            = fields[2].Get<uint16>();
+    creatureData.equipmentId      = fields[3].Get<int8>();
+    creatureData.posX             = fields[4].Get<float>();
+    creatureData.posY             = fields[5].Get<float>();
+    creatureData.posZ             = fields[6].Get<float>();
+    creatureData.orientation      = fields[7].Get<float>();
+    creatureData.spawntimesecs    = fields[8].Get<uint32>();
+    creatureData.wander_distance  = fields[9].Get<float>();
+    creatureData.currentwaypoint  = fields[10].Get<uint32>();
+    creatureData.curhealth        = fields[11].Get<uint32>();
+    creatureData.curmana          = fields[12].Get<uint32>();
+    creatureData.movementType     = fields[13].Get<uint8>();
+    creatureData.spawnMask        = fields[14].Get<uint8>();
+    creatureData.phaseMask        = fields[15].Get<uint32>();
+    creatureData.npcflag          = fields[16].Get<uint32>();
+    creatureData.unit_flags       = fields[17].Get<uint32>();
+    creatureData.dynamicflags     = fields[18].Get<uint32>();
+    creatureData.ScriptId         = GetScriptId(fields[19].Get<std::string>());
+    creatureData.spawnGroupId     = 0;
 
     if (!creatureData.ScriptId)
         creatureData.ScriptId = cInfo->ScriptID;
+
+    // Load alternate entries from creature_multispawn
+    QueryResult variantResult = WorldDatabase.Query("SELECT entry FROM creature_multispawn WHERE spawnId = {} ORDER BY entry", spawnId);
+    if (variantResult)
+    {
+        do
+        {
+            uint32 variantEntry = variantResult->Fetch()[0].Get<uint32>();
+            if (!GetCreatureTemplate(variantEntry))
+            {
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with non-existing entry {}, skipped.", spawnId, variantEntry);
+                continue;
+            }
+
+            // Check difficulty entries for variant
+            bool diffOk = true;
+            for (uint32 diff = 0; diff < MAX_DIFFICULTY - 1 && diffOk; ++diff)
+            {
+                if (_difficultyEntries[diff].find(variantEntry) != _difficultyEntries[diff].end())
+                {
+                    LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with entry {} listed as difficulty template in `creature_template`, skipped.",
+                        spawnId, variantEntry);
+                    diffOk = false;
+                }
+            }
+            if (!diffOk)
+                continue;
+
+            // Validate equipment for variant entry
+            if (creatureData.equipmentId != 0 && !GetEquipmentInfo(variantEntry, creatureData.equipmentId))
+            {
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has creature (SpawnId: {}) with entry {} where equipment_id {} not found in `creature_equip_template`.",
+                    spawnId, variantEntry, creatureData.equipmentId);
+            }
+
+            if (!creatureData.id2)
+                creatureData.id2 = variantEntry;
+            else if (!creatureData.id3)
+                creatureData.id3 = variantEntry;
+            else
+                LOG_ERROR("sql.sql", "Table `creature_multispawn` has more than 2 variant entries for creature (SpawnId: {}), extra entry {} skipped.", spawnId, variantEntry);
+        } while (variantResult->NextRow());
+    }
 
     MapEntry const* mapEntry = sMapStore.LookupEntry(creatureData.mapid);
     if (!mapEntry)
@@ -2590,12 +2677,10 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
     bool ok = true;
     for (uint32 diff = 0; diff < MAX_DIFFICULTY - 1 && ok; ++diff)
     {
-        if (_difficultyEntries[diff].find(id1) != _difficultyEntries[diff].end() ||
-            _difficultyEntries[diff].find(id2) != _difficultyEntries[diff].end() ||
-            _difficultyEntries[diff].find(id3) != _difficultyEntries[diff].end())
+        if (_difficultyEntries[diff].find(creatureId) != _difficultyEntries[diff].end())
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) that is listed as difficulty {} template (Entries: {}, {}, {}) in `creature_template`, skipped.",
-                spawnId, diff + 1, id1, id2, id3);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {}) that is listed as difficulty {} template (Entry: {}) in `creature_template`, skipped.",
+                spawnId, diff + 1, creatureId);
             ok = false;
         }
     }
@@ -2608,35 +2693,33 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
 
     if (creatureData.equipmentId != 0)
     {
-        if (!GetEquipmentInfo(id1, creatureData.equipmentId) ||
-            (id2 && !GetEquipmentInfo(id2, creatureData.equipmentId)) ||
-            (id3 && !GetEquipmentInfo(id3, creatureData.equipmentId)))
+        if (!GetEquipmentInfo(creatureId, creatureData.equipmentId))
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (Entries: {}, {}, {}) with equipment_id {} not found in table `creature_equip_template`, set to no equipment.",
-                id1, id2, id3, creatureData.equipmentId);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (Entry: {}) with equipment_id {} not found in table `creature_equip_template`, set to no equipment.",
+                creatureId, creatureData.equipmentId);
             creatureData.equipmentId = 0;
         }
     }
 
     if (creatureData.movementType >= MAX_DB_MOTION_TYPE)
     {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with wrong movement generator type ({}), set to IDLE.",
-            spawnId, id1, id2, id3, creatureData.movementType);
+        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with wrong movement generator type ({}), set to IDLE.",
+            spawnId, creatureId, creatureData.movementType);
         creatureData.movementType = IDLE_MOTION_TYPE;
     }
 
     if (creatureData.wander_distance < 0.0f)
     {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with `wander_distance`< 0, set to 0.",
-            spawnId, id1, id2, id3);
+        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with `wander_distance`< 0, set to 0.",
+            spawnId, creatureId);
         creatureData.wander_distance = 0.0f;
     }
     else if (creatureData.movementType == RANDOM_MOTION_TYPE)
     {
         if (creatureData.wander_distance == 0.0f)
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with `MovementType`=1 (random movement) but with `wander_distance`=0, replace by idle movement type (0).",
-                spawnId, id1, id2, id3);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with `MovementType`=1 (random movement) but with `wander_distance`=0, replace by idle movement type (0).",
+                spawnId, creatureId);
             creatureData.movementType = IDLE_MOTION_TYPE;
         }
     }
@@ -2644,16 +2727,16 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
     {
         if (creatureData.wander_distance != 0.0f)
         {
-            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with `MovementType`=0 (idle) have `wander_distance`<>0, set to 0.",
-                spawnId, id1, id2, id3);
+            LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with `MovementType`=0 (idle) have `wander_distance`<>0, set to 0.",
+                spawnId, creatureId);
             creatureData.wander_distance = 0.0f;
         }
     }
 
     if (creatureData.phaseMask == 0)
     {
-        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entries: {}, {}, {}) with `phaseMask`=0 (not visible for anyone), set to 1.",
-            spawnId, id1, id2, id3);
+        LOG_ERROR("sql.sql", "Table `creature` has creature (SpawnId: {} Entry: {}) with `phaseMask`=0 (not visible for anyone), set to 1.",
+            spawnId, creatureId);
         creatureData.phaseMask = 1;
     }
 
@@ -2737,6 +2820,7 @@ ObjectGuid::LowType ObjectMgr::AddGOData(uint32 entry, uint32 mapId, float x, fl
     ObjectGuid::LowType spawnId = GenerateGameObjectSpawnId();
 
     GameObjectData& data = NewGOData(spawnId);
+    data.spawnId        = spawnId;
     data.id             = entry;
     data.mapid          = mapId;
     data.posX           = x;
@@ -2754,6 +2838,7 @@ ObjectGuid::LowType ObjectMgr::AddGOData(uint32 entry, uint32 mapId, float x, fl
     data.phaseMask      = PHASEMASK_NORMAL;
     data.artKit         = goinfo->type == GAMEOBJECT_TYPE_CAPTURE_POINT ? 21 : 0;
     data.dbData = false;
+    data.spawnGroupId   = 0;
 
     AddGameobjectToGrid(spawnId, &data);
 
@@ -2789,8 +2874,9 @@ ObjectGuid::LowType ObjectMgr::AddCreData(uint32 entry, uint32 mapId, float x, f
 
     ObjectGuid::LowType spawnId = GenerateCreatureSpawnId();
     CreatureData& data = NewOrExistCreatureData(spawnId);
+    data.spawnId = spawnId;
     data.spawnMask = spawnId;
-    data.id1 = entry;
+    data.id = entry;
     data.id2 = 0;
     data.id3 = 0;
     data.mapid = mapId;
@@ -2897,6 +2983,7 @@ void ObjectMgr::LoadGameobjects()
 
         GameObjectData& data = _gameObjectDataStore[guid];
 
+        data.spawnId        = guid;
         data.id             = entry;
         data.mapid          = fields[2].Get<uint16>();
         data.posX           = fields[3].Get<float>();
@@ -2909,6 +2996,7 @@ void ObjectMgr::LoadGameobjects()
         data.rotation.w     = fields[10].Get<float>();
         data.spawntimesecs  = fields[11].Get<int32>();
         data.ScriptId       = GetScriptId(fields[18].Get<std::string>());
+        data.spawnGroupId   = 0;
         if (!data.ScriptId)
             data.ScriptId = gInfo->ScriptId;
 
@@ -2937,12 +3025,17 @@ void ObjectMgr::LoadGameobjects()
 
         data.spawnMask      = fields[14].Get<uint8>();
 
-        if (!_transportMaps.count(data.mapid) && data.spawnMask & ~spawnMasks[data.mapid])
-            LOG_ERROR("sql.sql", "Table `gameobject` has gameobject (GUID: {} Entry: {}) that has wrong spawn mask {} including not supported difficulty modes for map (Id: {}), skip", guid, data.id, data.spawnMask, data.mapid);
+        if (!_transportMaps.count(data.mapid))
+        {
+            if (data.spawnMask & ~spawnMasks[data.mapid])
+                LOG_ERROR("sql.sql", "Table `gameobject` has gameobject (GUID: {} Entry: {}) that has wrong spawn mask {} including not supported difficulty modes for map (Id: {}), skip", guid, data.id, data.spawnMask, data.mapid);
+        }
+        else
+            data.spawnGroupId = 1; // force compatibility group for transport spawns
 
         data.phaseMask      = fields[15].Get<uint32>();
         int16 gameEvent     = fields[16].Get<int16>();
-        uint32 PoolId        = fields[17].Get<uint32>();
+        data.poolId         = fields[17].Get<uint32>();
 
         if (data.rotation.x < -1.0f || data.rotation.x > 1.0f)
         {
@@ -3001,7 +3094,7 @@ void ObjectMgr::LoadGameobjects()
             WorldDatabase.Execute(stmt);
         }
 
-        if (gameEvent == 0 && PoolId == 0)                      // if not this is to be managed by GameEvent System or Pool system
+        if (gameEvent == 0)                      // if not this is to be managed by GameEvent System
             AddGameobjectToGrid(guid, &data);
     } while (result->NextRow());
 
@@ -3304,12 +3397,14 @@ void ObjectMgr::LoadItemTemplates()
         itemTemplate.ContainerSlots            = uint32(fields[26].Get<uint8>());
 
         uint8 statsCount = 0;
-        while (statsCount < MAX_ITEM_PROTO_STATS)
+        uint8 statsIterator = 0;
+        while (statsIterator < MAX_ITEM_PROTO_STATS)
         {
-            uint32 statType = uint32(fields[27 + statsCount * 2].Get<uint8>());
-            int32 statValue = fields[28 + statsCount * 2].Get<int32>();
-            if (statType == 0)
-                break;
+            uint32 statType = uint32(fields[27 + statsIterator * 2].Get<uint8>());
+            int32 statValue = fields[28 + statsIterator * 2].Get<int32>();
+            statsIterator++;
+            if (statValue == 0)
+                continue;
 
             itemTemplate.ItemStat[statsCount].ItemStatType = statType;
             itemTemplate.ItemStat[statsCount].ItemStatValue = statValue;
@@ -3793,6 +3888,12 @@ void ObjectMgr::LoadItemTemplates()
         ++count;
     } while (result->NextRow());
 
+    // built from the store so templates without an item.dbc entry, which skip the checks above, are included
+    for (auto const& [entry, itemTemplate] : _itemTemplateStore)
+        for (_Spell const& spell : itemTemplate.Spells)
+            if (spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE && spell.SpellId > 0)
+                _itemObtainSpells.insert(spell.SpellId);
+
     // pussywizard:
     {
         uint32 max = 0;
@@ -4213,13 +4314,47 @@ PetLevelInfo const* ObjectMgr::GetPetLevelInfo(uint32 creature_id, uint8 level) 
     return &itr->second[level - 1];                         // data for level 1 stored in [0] array element, ...
 }
 
+void ForEachRaceClass(uint32 raceMask, uint32 classMask, uint8 maxRaces,
+    std::function<void(uint8 raceId, uint8 classId)> const& fn)
+{
+    for (uint8 raceId = RACE_HUMAN; raceId < maxRaces; ++raceId)
+    {
+        // Race and class ids are 1-based, so race 1 is bit 0. Ids past the width of the mask have
+        // no bit to test and are skipped rather than shifted out of range.
+        if (raceMask && (raceId > 32 || !(raceMask & (1u << (raceId - 1)))))
+            continue;
+
+        for (uint8 classId = CLASS_WARRIOR; classId < MAX_CLASSES; ++classId)
+        {
+            if (classMask && !(classMask & (1u << (classId - 1))))
+                continue;
+
+            fn(raceId, classId);
+        }
+    }
+}
+
 void ObjectMgr::PlayerCreateInfoAddItemHelper(uint32 race_, uint32 class_, uint32 itemId, int32 count)
 {
     if (!_playerInfo[race_][class_])
         return;
 
     if (count > 0)
+    {
+        // Two rows whose masks both cover this pair would each grant the item. Masks make that
+        // reachable where one row per pair could not.
+        for (PlayerCreateInfoItem const& existing : _playerInfo[race_][class_]->item)
+        {
+            if (existing.item_id == itemId)
+            {
+                LOG_ERROR("sql.sql", "Item {} is granted to race {} class {} by more than one row in "
+                    "`playercreateinfo_item`; it will be given more than once.", itemId, race_, class_);
+                break;
+            }
+        }
+
         _playerInfo[race_][class_]->item.push_back(PlayerCreateInfoItem(itemId, count));
+    }
     else
     {
         if (count < -1)
@@ -4260,8 +4395,8 @@ void ObjectMgr::LoadPlayerInfo()
         }
 
         uint32 oldMSTime = getMSTime();
-        //                                                0     1      2    3        4          5           6
-        QueryResult result = WorldDatabase.Query("SELECT race, class, map, zone, position_x, position_y, position_z, orientation FROM playercreateinfo");
+        QueryResult result = WorldDatabase.Query("SELECT raceMask, classMask, map, zone, position_x, "
+            "position_y, position_z, orientation FROM playercreateinfo");
 
         if (!result)
         {
@@ -4277,8 +4412,8 @@ void ObjectMgr::LoadPlayerInfo()
             {
                 Field* fields = result->Fetch();
 
-                uint32 current_race  = fields[0].Get<uint8>();
-                uint32 current_class = fields[1].Get<uint8>();
+                uint32 raceMask      = fields[0].Get<uint32>();
+                uint32 classMask     = fields[1].Get<uint32>();
                 uint32 mapId         = fields[2].Get<uint16>();
                 uint32 areaId        = fields[3].Get<uint32>(); // zone
                 float  positionX     = fields[4].Get<float>();
@@ -4286,56 +4421,89 @@ void ObjectMgr::LoadPlayerInfo()
                 float  positionZ     = fields[6].Get<float>();
                 float  orientation   = fields[7].Get<float>();
 
-                if (current_race >= sRaceMgr->GetMaxRaces())
+                // Unlike the other playercreateinfo_* tables, a row here creates the PlayerInfo
+                // entries rather than decorating existing ones, so an empty mask cannot mean "all":
+                // it would invent race and class pairs the game does not have, such as a human
+                // shaman, and offer them at character creation.
+                if (!raceMask)
                 {
-                    LOG_ERROR("sql.sql", "Wrong race {} in `playercreateinfo` table, ignoring.", current_race);
+                    LOG_ERROR("sql.sql", "Empty raceMask in `playercreateinfo` table, ignoring. "
+                        "Every row must name its races.");
                     continue;
                 }
 
-                ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(current_race);
-                if (!rEntry)
+                if (!classMask)
                 {
-                    LOG_ERROR("sql.sql", "Wrong race {} in `playercreateinfo` table, ignoring.", current_race);
+                    LOG_ERROR("sql.sql", "Empty classMask in `playercreateinfo` table, ignoring. "
+                        "Every row must name its classes.");
                     continue;
                 }
 
-                if (current_class >= MAX_CLASSES)
+                if (!(raceMask & sRaceMgr->GetPlayableRaceMask()))
                 {
-                    LOG_ERROR("sql.sql", "Wrong class {} in `playercreateinfo` table, ignoring.", current_class);
+                    LOG_ERROR("sql.sql", "Wrong race mask {} in `playercreateinfo` table, ignoring.", raceMask);
                     continue;
                 }
 
-                if (!sChrClassesStore.LookupEntry(current_class))
+                if (!(classMask & CLASSMASK_ALL_PLAYABLE))
                 {
-                    LOG_ERROR("sql.sql", "Wrong class {} in `playercreateinfo` table, ignoring.", current_class);
+                    LOG_ERROR("sql.sql", "Wrong class mask {} in `playercreateinfo` table, ignoring.", classMask);
                     continue;
                 }
 
                 // accept DB data only for valid position (and non instanceable)
                 if (!MapMgr::IsValidMapCoord(mapId, positionX, positionY, positionZ, orientation))
                 {
-                    LOG_ERROR("sql.sql", "Wrong home position for class {} race {} pair in `playercreateinfo` table, ignoring.", current_class, current_race);
+                    LOG_ERROR("sql.sql", "Wrong home position for raceMask {} classMask {} in "
+                        "`playercreateinfo` table, ignoring.", raceMask, classMask);
                     continue;
                 }
 
                 if (sMapStore.LookupEntry(mapId)->Instanceable())
                 {
-                    LOG_ERROR("sql.sql", "Home position in instanceable map for class {} race {} pair in `playercreateinfo` table, ignoring.", current_class, current_race);
+                    LOG_ERROR("sql.sql", "Home position in instanceable map for raceMask {} classMask {} "
+                        "in `playercreateinfo` table, ignoring.", raceMask, classMask);
                     continue;
                 }
 
-                PlayerInfo* info = new PlayerInfo();
-                info->mapId = mapId;
-                info->areaId = areaId;
-                info->positionX = positionX;
-                info->positionY = positionY;
-                info->positionZ = positionZ;
-                info->orientation = orientation;
-                info->displayId_m = rEntry->model_m;
-                info->displayId_f = rEntry->model_f;
-                _playerInfo[current_race][current_class] = info;
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
+                {
+                    ChrRacesEntry const* rEntry = sChrRacesStore.LookupEntry(raceId);
+                    if (!rEntry || !sChrClassesStore.LookupEntry(classId))
+                        return;
 
-                ++count;
+                    // Masks let two rows cover the same pair, which one row per pair could not.
+                    // Which one survives follows result order, so name the position being dropped.
+                    // levelInfo is freed the same way ~ObjectMgr does; it is still null this early,
+                    // but the two disposal sites should not disagree.
+                    PlayerInfo*& slot = _playerInfo[raceId][classId];
+                    bool const replaced = slot != nullptr;
+                    if (slot)
+                    {
+                        LOG_ERROR("sql.sql", "Race {} class {} is covered by more than one row in "
+                            "`playercreateinfo`; raceMask {} classMask {} replaces the start position "
+                            "from an earlier row.", raceId, classId, raceMask, classMask);
+                        delete[] slot->levelInfo;
+                        delete slot;
+                    }
+
+                    PlayerInfo* info = new PlayerInfo();
+                    info->mapId = mapId;
+                    info->areaId = areaId;
+                    info->positionX = positionX;
+                    info->positionY = positionY;
+                    info->positionZ = positionZ;
+                    info->orientation = orientation;
+                    info->displayId_m = rEntry->model_m;
+                    info->displayId_f = rEntry->model_f;
+                    slot = info;
+
+                    // A replaced slot is not a new definition, so the reported count stays equal to
+                    // the number of race/class pairs that actually have a start position.
+                    if (!replaced)
+                        ++count;
+                });
             } while (result->NextRow());
 
             LOG_INFO("server.loading", ">> Loaded {} Player Create Definitions in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
@@ -4347,8 +4515,8 @@ void ObjectMgr::LoadPlayerInfo()
     LOG_INFO("server.loading", "Loading Player Create Items Data...");
     {
         uint32 oldMSTime = getMSTime();
-        //                                                0     1      2       3
-        QueryResult result = WorldDatabase.Query("SELECT race, class, itemid, amount FROM playercreateinfo_item");
+        QueryResult result = WorldDatabase.Query("SELECT raceMask, classMask, itemid, amount "
+            "FROM playercreateinfo_item");
 
         if (!result)
         {
@@ -4363,17 +4531,17 @@ void ObjectMgr::LoadPlayerInfo()
             {
                 Field* fields = result->Fetch();
 
-                uint32 current_race = fields[0].Get<uint8>();
-                if (current_race >= sRaceMgr->GetMaxRaces())
+                uint32 raceMask = fields[0].Get<uint32>();
+                if (raceMask && !(raceMask & sRaceMgr->GetPlayableRaceMask()))
                 {
-                    LOG_ERROR("sql.sql", "Wrong race {} in `playercreateinfo_item` table, ignoring.", current_race);
+                    LOG_ERROR("sql.sql", "Wrong race mask {} in `playercreateinfo_item` table, ignoring.", raceMask);
                     continue;
                 }
 
-                uint32 current_class = fields[1].Get<uint8>();
-                if (current_class >= MAX_CLASSES)
+                uint32 classMask = fields[1].Get<uint32>();
+                if (classMask && !(classMask & CLASSMASK_ALL_PLAYABLE))
                 {
-                    LOG_ERROR("sql.sql", "Wrong class {} in `playercreateinfo_item` table, ignoring.", current_class);
+                    LOG_ERROR("sql.sql", "Wrong class mask {} in `playercreateinfo_item` table, ignoring.", classMask);
                     continue;
                 }
 
@@ -4381,7 +4549,9 @@ void ObjectMgr::LoadPlayerInfo()
 
                 if (!GetItemTemplate(item_id))
                 {
-                    LOG_ERROR("sql.sql", "Item id {} (race {} class {}) in `playercreateinfo_item` table but not listed in `item_template`, ignoring.", item_id, current_race, current_class);
+                    LOG_ERROR("sql.sql", "Item id {} (raceMask {} classMask {}) in "
+                        "`playercreateinfo_item` table but not listed in `item_template`, ignoring.",
+                        item_id, raceMask, classMask);
                     continue;
                 }
 
@@ -4389,22 +4559,20 @@ void ObjectMgr::LoadPlayerInfo()
 
                 if (!amount)
                 {
-                    LOG_ERROR("sql.sql", "Item id {} (class {} race {}) have amount == 0 in `playercreateinfo_item` table, ignoring.", item_id, current_race, current_class);
+                    LOG_ERROR("sql.sql", "Item id {} (raceMask {} classMask {}) have amount == 0 in "
+                        "`playercreateinfo_item` table, ignoring.", item_id, raceMask, classMask);
                     continue;
                 }
 
-                if (!current_race || !current_class)
+                // An empty mask still means "every one of them" here, which the shipped row relies
+                // on: raceMask 0 strips an unused item from every death knight's starting outfit.
+                // PlayerCreateInfoAddItemHelper ignores pairs that have no PlayerInfo, so a wide
+                // mask cannot reach a combination that does not exist.
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
                 {
-                    uint32 min_race = current_race ? current_race : 1;
-                    uint32 max_race = current_race ? current_race + 1 : sRaceMgr->GetMaxRaces();
-                    uint32 min_class = current_class ? current_class : 1;
-                    uint32 max_class = current_class ? current_class + 1 : MAX_CLASSES;
-                    for (uint32 r = min_race; r < max_race; ++r)
-                        for (uint32 c = min_class; c < max_class; ++c)
-                            PlayerCreateInfoAddItemHelper(r, c, item_id, amount);
-                }
-                else
-                    PlayerCreateInfoAddItemHelper(current_race, current_class, item_id, amount);
+                    PlayerCreateInfoAddItemHelper(raceId, classId, item_id, amount);
+                });
 
                 ++count;
             } while (result->NextRow());
@@ -4462,26 +4630,18 @@ void ObjectMgr::LoadPlayerInfo()
                     continue;
                 }
 
-                for (uint32 raceIndex = RACE_HUMAN; raceIndex < sRaceMgr->GetMaxRaces(); ++raceIndex)
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
                 {
-                    if (raceMask == 0 || ((1 << (raceIndex - 1)) & raceMask))
-                    {
-                        for (uint32 classIndex = CLASS_WARRIOR; classIndex < MAX_CLASSES; ++classIndex)
-                        {
-                            if (classMask == 0 || ((1 << (classIndex - 1)) & classMask))
-                            {
-                                if (!GetSkillRaceClassInfo(skill.SkillId, raceIndex, classIndex))
-                                    continue;
+                    if (!GetSkillRaceClassInfo(skill.SkillId, raceId, classId))
+                        return;
 
-                                if (PlayerInfo* info = _playerInfo[raceIndex][classIndex])
-                                {
-                                    info->skills.push_back(skill);
-                                    ++count;
-                                }
-                            }
-                        }
+                    if (PlayerInfo* info = _playerInfo[raceId][classId])
+                    {
+                        info->skills.push_back(skill);
+                        ++count;
                     }
-                }
+                });
             } while (result->NextRow());
 
             LOG_INFO("server.loading", ">> Loaded {} Player Create Skills in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
@@ -4523,23 +4683,15 @@ void ObjectMgr::LoadPlayerInfo()
                     continue;
                 }
 
-                for (uint32 raceIndex = RACE_HUMAN; raceIndex < sRaceMgr->GetMaxRaces(); ++raceIndex)
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
                 {
-                    if (raceMask == 0 || ((1 << (raceIndex - 1)) & raceMask))
+                    if (PlayerInfo* info = _playerInfo[raceId][classId])
                     {
-                        for (uint32 classIndex = CLASS_WARRIOR; classIndex < MAX_CLASSES; ++classIndex)
-                        {
-                            if (classMask == 0 || ((1 << (classIndex - 1)) & classMask))
-                            {
-                                if (PlayerInfo* info = _playerInfo[raceIndex][classIndex])
-                                {
-                                    info->customSpells.push_back(spellId);
-                                    ++count;
-                                }
-                            }
-                        }
+                        info->customSpells.push_back(spellId);
+                        ++count;
                     }
-                }
+                });
             } while (result->NextRow());
 
             LOG_INFO("server.loading", ">> Loaded {} Custom Player Create Spells in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
@@ -4581,23 +4733,15 @@ void ObjectMgr::LoadPlayerInfo()
                     continue;
                 }
 
-                for (uint32 raceIndex = RACE_HUMAN; raceIndex < sRaceMgr->GetMaxRaces(); ++raceIndex)
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
                 {
-                    if (raceMask == 0 || ((1 << (raceIndex - 1)) & raceMask))
+                    if (PlayerInfo* info = _playerInfo[raceId][classId])
                     {
-                        for (uint32 classIndex = CLASS_WARRIOR; classIndex < MAX_CLASSES; ++classIndex)
-                        {
-                            if (classMask == 0 || ((1 << (classIndex - 1)) & classMask))
-                            {
-                                if (PlayerInfo* info = _playerInfo[raceIndex][classIndex])
-                                {
-                                    info->castSpells.push_back(spellId);
-                                    ++count;
-                                }
-                            }
-                        }
+                        info->castSpells.push_back(spellId);
+                        ++count;
                     }
-                }
+                });
             } while (result->NextRow());
 
             LOG_INFO("server.loading", ">> Loaded {} Player Create Cast Spells in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
@@ -4610,8 +4754,8 @@ void ObjectMgr::LoadPlayerInfo()
     {
         uint32 oldMSTime = getMSTime();
 
-        //                                                0     1      2       3       4
-        QueryResult result = WorldDatabase.Query("SELECT race, class, button, action, type FROM playercreateinfo_action");
+        QueryResult result = WorldDatabase.Query("SELECT raceMask, classMask, button, action, type "
+            "FROM playercreateinfo_action");
 
         if (!result)
         {
@@ -4626,24 +4770,51 @@ void ObjectMgr::LoadPlayerInfo()
             {
                 Field* fields = result->Fetch();
 
-                uint32 current_race = fields[0].Get<uint8>();
-                if (current_race >= sRaceMgr->GetMaxRaces())
+                uint32 raceMask = fields[0].Get<uint32>();
+                if (raceMask && !(raceMask & sRaceMgr->GetPlayableRaceMask()))
                 {
-                    LOG_ERROR("sql.sql", "Wrong race {} in `playercreateinfo_action` table, ignoring.", current_race);
+                    LOG_ERROR("sql.sql", "Wrong race mask {} in `playercreateinfo_action` table, ignoring.", raceMask);
                     continue;
                 }
 
-                uint32 current_class = fields[1].Get<uint8>();
-                if (current_class >= MAX_CLASSES)
+                uint32 classMask = fields[1].Get<uint32>();
+                if (classMask && !(classMask & CLASSMASK_ALL_PLAYABLE))
                 {
-                    LOG_ERROR("sql.sql", "Wrong class {} in `playercreateinfo_action` table, ignoring.", current_class);
+                    LOG_ERROR("sql.sql", "Wrong class mask {} in `playercreateinfo_action` table, "
+                        "ignoring.", classMask);
                     continue;
                 }
 
-                if (PlayerInfo* info = _playerInfo[current_race][current_class])
-                    info->action.push_back(PlayerCreateInfoAction(fields[2].Get<uint16>(), fields[3].Get<uint32>(), fields[4].Get<uint16>()));
+                PlayerCreateInfoAction const action(fields[2].Get<uint16>(), fields[3].Get<uint32>(),
+                    fields[4].Get<uint16>());
 
-                ++count;
+                // An empty mask means "all" here, which these rows could not express before.
+                // Pairs without a PlayerInfo are skipped, and the count follows applied actions
+                // rather than rows so the logged figure stays comparable.
+                ForEachRaceClass(raceMask, classMask, sRaceMgr->GetMaxRaces(),
+                    [&](uint8 raceId, uint8 classId)
+                {
+                    PlayerInfo* info = _playerInfo[raceId][classId];
+                    if (!info)
+                        return;
+
+                    // Player::addActionButton is keyed by button, so a second row covering the same
+                    // pair would replace the first without a word. Masks make that reachable.
+                    for (PlayerCreateInfoAction const& existing : info->action)
+                    {
+                        if (existing.button == action.button)
+                        {
+                            LOG_ERROR("sql.sql", "Button {} for race {} class {} is set by more than "
+                                "one row in `playercreateinfo_action`; raceMask {} classMask {} "
+                                "replaces action {}.", action.button, raceId, classId, raceMask,
+                                classMask, existing.action);
+                            break;
+                        }
+                    }
+
+                    info->action.push_back(action);
+                    ++count;
+                });
             } while (result->NextRow());
 
             LOG_INFO("server.loading", ">> Loaded {} Player Create Actions in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
@@ -5036,6 +5207,26 @@ void ObjectMgr::LoadQuests()
         Field* fields = result->Fetch();
 
         Quest* newQuest = new Quest(fields);
+
+        // a choice reward with zero quantity would be shown to the player but never given
+        bool hasZeroCountChoice = false;
+        for (uint8 j = 0; j < QUEST_REWARD_CHOICES_COUNT; ++j)
+        {
+            if (newQuest->RewardChoiceItemId[j] && !newQuest->RewardChoiceItemCount[j])
+            {
+                LOG_ERROR("sql.sql",
+                    "Quest {} has `RewardChoiceItemId{}` = {} but `RewardChoiceItemCount{}` = 0, quest skipped.",
+                    newQuest->GetQuestId(), j + 1, newQuest->RewardChoiceItemId[j], j + 1);
+                hasZeroCountChoice = true;
+            }
+        }
+
+        if (hasZeroCountChoice)
+        {
+            delete newQuest;
+            continue;
+        }
+
         _questTemplates[newQuest->GetQuestId()] = newQuest;
     } while (result->NextRow());
 
@@ -5283,10 +5474,11 @@ void ObjectMgr::LoadQuests()
 
         if (qinfo->RequiredSkillPoints)
         {
-            if (qinfo->RequiredSkillPoints > sWorld->GetConfigMaxSkillValue())
+            uint32 const maxSkillPoints = GetMaxQuestRequiredSkillPoints();
+            if (qinfo->RequiredSkillPoints > maxSkillPoints)
             {
                 LOG_ERROR("sql.sql", "Quest {} has `RequiredSkillPoints` = {} but max possible skill is {}, quest can't be done.",
-                                 qinfo->GetQuestId(), qinfo->RequiredSkillPoints, sWorld->GetConfigMaxSkillValue());
+                                 qinfo->GetQuestId(), qinfo->RequiredSkillPoints, maxSkillPoints);
                 // no changes, quest can't be done for this requirement
             }
         }
@@ -5509,13 +5701,6 @@ void ObjectMgr::LoadQuests()
                     LOG_ERROR("sql.sql", "Quest {} has `RewardChoiceItemId{}` = {} but item with entry {} does not exist, quest will not reward this item.",
                                      qinfo->GetQuestId(), j + 1, id, id);
                     qinfo->RewardChoiceItemId[j] = 0;          // no changes, quest will not reward this
-                }
-
-                if (!qinfo->RewardChoiceItemCount[j])
-                {
-                    LOG_ERROR("sql.sql", "Quest {} has `RewardChoiceItemId{}` = {} but `RewardChoiceItemCount{}` = 0, quest can't be done.",
-                                     qinfo->GetQuestId(), j + 1, id, j + 1);
-                    // no changes, quest can't be done
                 }
             }
             else if (qinfo->RewardChoiceItemCount[j] > 0)
@@ -5826,6 +6011,19 @@ void ObjectMgr::LoadQuestLocales()
     } while (result->NextRow());
 
     LOG_INFO("server.loading", ">> Loaded {} Quest Locale Strings in {} ms", (uint32)_questLocaleStore.size(), GetMSTimeDiffToNow(oldMSTime));
+}
+
+void ObjectMgr::AddQuestLocaleForTest(uint32 entry, LocaleConstant locale, std::string title)
+{
+    if (locale == LOCALE_enUS || static_cast<uint32>(locale) >= TOTAL_LOCALES || title.empty())
+        return;
+
+    AddLocaleString(std::move(title), locale, _questLocaleStore[entry].Title);
+}
+
+void ObjectMgr::RemoveQuestLocaleForTest(uint32 entry)
+{
+    _questLocaleStore.erase(entry);
 }
 
 void ObjectMgr::LoadScripts(ScriptsType type)
@@ -6709,129 +6907,6 @@ void ObjectMgr::LoadNpcTextLocales()
     LOG_INFO("server.loading", ">> Loaded {} Npc Text Locale Strings in {} ms", (uint32)_npcTextLocaleStore.size(), GetMSTimeDiffToNow(oldMSTime));
 }
 
-void ObjectMgr::ReturnOrDeleteOldMails(bool serverUp)
-{
-    uint32 oldMSTime = getMSTime();
-
-    time_t curTime = GameTime::GetGameTime().count();
-
-    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_EXPIRED_MAIL);
-    stmt->SetData(0, uint32(curTime));
-    PreparedQueryResult result = CharacterDatabase.Query(stmt);
-    if (!result)
-        return;
-
-    std::map<uint32 /*messageId*/, MailItemInfoVec> itemsCache;
-    stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_EXPIRED_MAIL_ITEMS);
-    stmt->SetData(0, uint32(curTime));
-    if (PreparedQueryResult items = CharacterDatabase.Query(stmt))
-    {
-        MailItemInfo item;
-        do
-        {
-            Field* fields = items->Fetch();
-            item.item_guid = fields[0].Get<uint32>();
-            item.item_template = fields[1].Get<uint32>();
-            uint32 mailId = fields[2].Get<uint32>();
-            itemsCache[mailId].push_back(item);
-        } while (items->NextRow());
-    }
-
-    uint32 deletedCount = 0;
-    uint32 returnedCount = 0;
-    do
-    {
-        Field* fields = result->Fetch();
-        Mail* m = new Mail;
-        m->messageID      = fields[0].Get<uint32>();
-        m->messageType    = fields[1].Get<uint8>();
-        m->sender         = fields[2].Get<uint32>();
-        m->receiver       = fields[3].Get<uint32>();
-        bool has_items    = fields[4].Get<bool>();
-        m->expire_time    = time_t(fields[5].Get<uint32>());
-        m->deliver_time   = time_t(0);
-        m->stationery     = fields[6].Get<uint8>();
-        m->checked        = fields[7].Get<uint8>();
-        m->mailTemplateId = fields[8].Get<int16>();
-
-        Player* player = nullptr;
-        if (serverUp)
-            player = ObjectAccessor::FindPlayerByLowGUID(m->receiver);
-
-        if (player) // don't modify mails of a logged in player
-        {
-            delete m;
-            continue;
-        }
-
-        // Delete or return mail
-        if (has_items)
-        {
-            // read items from cache
-            m->items.swap(itemsCache[m->messageID]);
-
-            // If it is mail from non-player, or if it's already return mail, it shouldn't be returned, but deleted
-            if (!m->IsSentByPlayer() || m->IsSentByGM() || (m->IsCODPayment() || m->IsReturnedMail()))
-            {
-                for (auto const& mailedItem : m->items)
-                {
-                    stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_ITEM_INSTANCE);
-                    stmt->SetData(0, mailedItem.item_guid);
-                    CharacterDatabase.Execute(stmt);
-                }
-
-                stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_MAIL_ITEM_BY_ID);
-                stmt->SetData(0, m->messageID);
-                CharacterDatabase.Execute(stmt);
-            }
-            else
-            {
-                // Mail will be returned
-                stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_MAIL_RETURNED);
-                stmt->SetData(0, m->receiver);
-                stmt->SetData(1, m->sender);
-                stmt->SetData(2, uint32(curTime + 30 * DAY));
-                stmt->SetData(3, uint32(curTime));
-                stmt->SetData (4, uint8(MAIL_CHECK_MASK_RETURNED));
-                stmt->SetData(5, m->messageID);
-                CharacterDatabase.Execute(stmt);
-                for (auto const& mailedItem : m->items)
-                {
-                    // Update receiver in mail items for its proper delivery, and in instance_item for avoid lost item at sender delete
-                    stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_MAIL_ITEM_RECEIVER);
-                    stmt->SetData(0, m->sender);
-                    stmt->SetData(1, mailedItem.item_guid);
-                    CharacterDatabase.Execute(stmt);
-
-                    stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_ITEM_OWNER);
-                    stmt->SetData(0, m->sender);
-                    stmt->SetData(1, mailedItem.item_guid);
-                    CharacterDatabase.Execute(stmt);
-                }
-
-                // xinef: update global data
-                sCharacterCache->IncreaseCharacterMailCount(ObjectGuid(HighGuid::Player, m->sender));
-                sCharacterCache->DecreaseCharacterMailCount(ObjectGuid(HighGuid::Player, m->receiver));
-
-                delete m;
-                ++returnedCount;
-                continue;
-            }
-        }
-
-        sCharacterCache->DecreaseCharacterMailCount(ObjectGuid(HighGuid::Player, m->receiver));
-
-        stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_MAIL_BY_ID);
-        stmt->SetData(0, m->messageID);
-        CharacterDatabase.Execute(stmt);
-        delete m;
-        ++deletedCount;
-    } while (result->NextRow());
-
-    LOG_INFO("server.loading", ">> Processed {} expired mails: {} deleted and {} returned in {} ms", deletedCount + returnedCount, deletedCount, returnedCount, GetMSTimeDiffToNow(oldMSTime));
-    LOG_INFO("server.loading", " ");
-}
-
 void ObjectMgr::LoadQuestAreaTriggers()
 {
     uint32 oldMSTime = getMSTime();
@@ -7158,6 +7233,11 @@ void ObjectMgr::LoadAreaTriggerScripts()
 
     LOG_INFO("server.loading", ">> Loaded {} Areatrigger Scripts in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
+}
+
+uint32 ObjectMgr::GetNearestTaxiNode(WorldLocation const& loc, uint32 teamId)
+{
+    return GetNearestTaxiNode(loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ(), loc.GetMapId(), teamId);
 }
 
 uint32 ObjectMgr::GetNearestTaxiNode(float x, float y, float z, uint32 mapid, uint32 teamId)
@@ -7523,7 +7603,7 @@ void ObjectMgr::LoadAccessRequirements()
         }
 
         //Sort all arrays for priority
-        auto sortFunction = [](const ProgressionRequirement* const a, const ProgressionRequirement* const b) {return a->priority > b->priority; };
+        auto sortFunction = [](ProgressionRequirement const* const a, ProgressionRequirement const* const b) {return a->priority > b->priority; };
         std::sort(ar->achievements.begin(), ar->achievements.end(), sortFunction);
         std::sort(ar->quests.begin(), ar->quests.end(), sortFunction);
         std::sort(ar->items.begin(), ar->items.end(), sortFunction);
@@ -7593,13 +7673,33 @@ AreaTriggerTeleport const* ObjectMgr::GetMapEntranceTrigger(uint32 Map) const
 
 void ObjectMgr::SetHighestGuids()
 {
-    QueryResult result = CharacterDatabase.Query("SELECT MAX(guid) FROM characters");
-    if (result)
-        GetGuidSequenceGenerator<HighGuid::Player>().Set((*result)[0].Get<uint32>() + 1);
+    // Refuse to start once the next guid would already trip ObjectGuidGenerator's overflow check. At the cap,
+    // MAX(guid) + 1 wraps to 0 and the cleanup below deletes every item relation.
+    auto setNextGuid = [](ObjectGuidGeneratorBase& generator, HighGuid high, char const* query)
+    {
+        QueryResult result = CharacterDatabase.Query(query);
+        if (!result)
+            return;
 
-    result = CharacterDatabase.Query("SELECT MAX(guid) FROM item_instance");
-    if (result)
-        GetGuidSequenceGenerator<HighGuid::Item>().Set((*result)[0].Get<uint32>() + 1);
+        uint32 maxGuid = (*result)[0].Get<uint32>();
+        if (maxGuid >= ObjectGuid::GetMaxCounter(high) - 2)
+        {
+            LOG_FATAL("server.loading",
+                "{} guid space is exhausted (highest reserved guid is {}). Renumber the guids before starting the server.",
+                ObjectGuid::GetTypeName(high), maxGuid);
+            exit(1);
+        }
+
+        generator.Set(maxGuid + 1);
+    };
+
+    // Deleted characters retain Realm First! achievements; reserve their GUIDs too.
+    setNextGuid(GetGuidSequenceGenerator<HighGuid::Player>(), HighGuid::Player,
+        "SELECT GREATEST("
+        "COALESCE((SELECT MAX(guid) FROM characters), 0), "
+        "COALESCE((SELECT MAX(guid) FROM character_achievement), 0))");
+    setNextGuid(GetGuidSequenceGenerator<HighGuid::Item>(), HighGuid::Item,
+        "SELECT MAX(guid) FROM item_instance");
 
     // Cleanup other tables from not existed guids ( >= _hiItemGuid)
     CharacterDatabase.Execute("DELETE FROM character_inventory WHERE item >= '{}'", GetGuidSequenceGenerator<HighGuid::Item>().GetNextAfterMaxUsed());     // One-time query
@@ -7607,7 +7707,7 @@ void ObjectMgr::SetHighestGuids()
     CharacterDatabase.Execute("DELETE FROM auctionhouse WHERE itemguid >= '{}'", GetGuidSequenceGenerator<HighGuid::Item>().GetNextAfterMaxUsed());        // One-time query
     CharacterDatabase.Execute("DELETE FROM guild_bank_item WHERE item_guid >= '{}'", GetGuidSequenceGenerator<HighGuid::Item>().GetNextAfterMaxUsed());    // One-time query
 
-    result = WorldDatabase.Query("SELECT MAX(guid) FROM transports");
+    QueryResult result = WorldDatabase.Query("SELECT MAX(guid) FROM transports");
     if (result)
         GetGuidSequenceGenerator<HighGuid::Mo_Transport>().Set((*result)[0].Get<uint32>() + 1);
 
@@ -8672,6 +8772,186 @@ void ObjectMgr::DeleteGOData(ObjectGuid::LowType guid)
     _gameObjectDataStore.erase(guid);
 }
 
+SpawnData const* ObjectMgr::GetSpawnData(SpawnObjectType type, ObjectGuid::LowType spawnId) const
+{
+    switch (type)
+    {
+        case SPAWN_TYPE_CREATURE:
+            return GetCreatureData(spawnId);
+        case SPAWN_TYPE_GAMEOBJECT:
+            return GetGameObjectData(spawnId);
+        default:
+            return nullptr;
+    }
+}
+
+void ObjectMgr::LoadSpawnGroupTemplates()
+{
+    uint32 oldMSTime = getMSTime();
+
+    _spawnGroupDataStore.clear();
+
+    //                                               0        1          2
+    QueryResult result = WorldDatabase.Query("SELECT groupId, groupName, groupFlags FROM spawn_group_template");
+
+    if (result)
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+            uint32 groupId = fields[0].Get<uint32>();
+            SpawnGroupTemplateData& group = _spawnGroupDataStore[groupId];
+            group.groupId = groupId;
+            group.name = fields[1].Get<std::string>();
+            group.mapId = SPAWNGROUP_MAP_UNSET;
+            uint32 flags = fields[2].Get<uint32>();
+            if (flags & ~uint32(SPAWNGROUP_FLAG_ALL))
+            {
+                flags &= uint32(SPAWNGROUP_FLAG_ALL);
+                LOG_ERROR("sql.sql", "Invalid spawn group flag {} on group ID {} ({}), reduced to valid flags {}.",
+                    fields[2].Get<uint32>(), groupId, group.name, flags);
+            }
+            if ((flags & SPAWNGROUP_FLAG_SYSTEM) && (flags & SPAWNGROUP_FLAG_MANUAL_SPAWN))
+            {
+                flags &= ~SPAWNGROUP_FLAG_MANUAL_SPAWN;
+                LOG_ERROR("sql.sql", "System spawn group {} ({}) has invalid manual spawn flag. Ignored.", groupId, group.name);
+            }
+            group.flags = SpawnGroupFlags(flags);
+        } while (result->NextRow());
+    }
+
+    if (_spawnGroupDataStore.find(0) == _spawnGroupDataStore.end())
+    {
+        LOG_ERROR("sql.sql", "Default spawn group (index 0) is missing from DB! Manually inserted.");
+        SpawnGroupTemplateData& data = _spawnGroupDataStore[0];
+        data.groupId = 0;
+        data.name = "Default Group";
+        data.mapId = SPAWNGROUP_MAP_UNSET;
+        data.flags = SpawnGroupFlags(SPAWNGROUP_FLAG_SYSTEM);
+    }
+    if (_spawnGroupDataStore.find(1) == _spawnGroupDataStore.end())
+    {
+        LOG_ERROR("sql.sql", "Default legacy spawn group (index 1) is missing from DB! Manually inserted.");
+        SpawnGroupTemplateData& data = _spawnGroupDataStore[1];
+        data.groupId = 1;
+        data.name = "Legacy Group";
+        data.mapId = SPAWNGROUP_MAP_UNSET;
+        data.flags = SpawnGroupFlags(SPAWNGROUP_FLAG_SYSTEM | SPAWNGROUP_FLAG_COMPATIBILITY_MODE);
+    }
+
+    LOG_INFO("server.loading", ">> Loaded {} spawn group templates in {} ms", _spawnGroupDataStore.size(), GetMSTimeDiffToNow(oldMSTime));
+    LOG_INFO("server.loading", " ");
+}
+
+void ObjectMgr::LoadSpawnGroups()
+{
+    uint32 oldMSTime = getMSTime();
+
+    // Reset prior state for hot-reload support
+    // Preserve the forced legacy group for spawns on transport maps (set in LoadCreatures/LoadGameobjects).
+    _spawnGroupMapStore.clear();
+    for (auto& [id, data] : _creatureDataStore)
+        data.spawnGroupId = _transportMaps.count(data.mapid) ? 1 : 0;
+    for (auto& [id, data] : _gameObjectDataStore)
+        data.spawnGroupId = _transportMaps.count(data.mapid) ? 1 : 0;
+
+    //                                               0        1          2
+    QueryResult result = WorldDatabase.Query("SELECT groupId, spawnType, spawnId FROM spawn_group");
+
+    if (!result)
+    {
+        LOG_INFO("server.loading", ">> Loaded 0 spawn group members. DB table `spawn_group` is empty.");
+        LOG_INFO("server.loading", " ");
+        return;
+    }
+
+    uint32 numMembers = 0;
+    do
+    {
+        Field* fields = result->Fetch();
+        uint32 groupId = fields[0].Get<uint32>();
+        uint32 type = fields[1].Get<uint8>();
+        if (type >= SPAWN_TYPE_MAX)
+        {
+            LOG_ERROR("sql.sql", "Spawn data with invalid type {} listed for spawn group {}. Skipped.", type, groupId);
+            continue;
+        }
+        SpawnObjectType spawnType = SpawnObjectType(type);
+        ObjectGuid::LowType spawnId = fields[2].Get<uint32>();
+
+        SpawnData const* data = GetSpawnData(spawnType, spawnId);
+        if (!data)
+        {
+            LOG_ERROR("sql.sql", "Spawn data with ID ({},{}) not found, but is listed as a member of spawn group {}!",
+                uint32(spawnType), spawnId, groupId);
+            continue;
+        }
+        if (data->spawnGroupId)
+        {
+            LOG_ERROR("sql.sql", "Spawn with ID ({},{}) is listed as a member of spawn group {}, but is already a member of spawn group {}. Skipping.",
+                uint32(spawnType), spawnId, groupId, data->spawnGroupId);
+            continue;
+        }
+
+        auto it = _spawnGroupDataStore.find(groupId);
+        if (it == _spawnGroupDataStore.end())
+        {
+            LOG_ERROR("sql.sql", "Spawn group {} assigned to spawn ID ({},{}), but group is not found!", groupId, uint32(spawnType), spawnId);
+            continue;
+        }
+
+        SpawnGroupTemplateData& groupTemplate = it->second;
+        if (groupTemplate.mapId == SPAWNGROUP_MAP_UNSET)
+            groupTemplate.mapId = data->mapid;
+        else if (groupTemplate.mapId != data->mapid && !(groupTemplate.flags & SPAWNGROUP_FLAG_SYSTEM))
+        {
+            LOG_ERROR("sql.sql", "Spawn group {} has map ID {}, but spawn ({},{}) has map id {} - spawn NOT added to group!",
+                groupId, groupTemplate.mapId, uint32(spawnType), spawnId, data->mapid);
+            continue;
+        }
+
+        // Warn if spawn is also in a pool (non-system groups and pools are mutually exclusive)
+        if (!(groupTemplate.flags & SPAWNGROUP_FLAG_SYSTEM))
+        {
+            uint32 poolId = 0;
+            if (spawnType == SPAWN_TYPE_CREATURE)
+                poolId = sPoolMgr->IsPartOfAPool<Creature>(spawnId);
+            else if (spawnType == SPAWN_TYPE_GAMEOBJECT)
+                poolId = sPoolMgr->IsPartOfAPool<GameObject>(spawnId);
+
+            if (poolId)
+                LOG_WARN("sql.sql", "Spawn ({},{}) is a member of spawn group {} and also part of pool {}. This may cause issues!",
+                    uint32(spawnType), spawnId, groupId, poolId);
+        }
+
+        const_cast<SpawnData*>(data)->spawnGroupId = groupId;
+        if (!(groupTemplate.flags & SPAWNGROUP_FLAG_SYSTEM))
+            _spawnGroupMapStore.emplace(groupId, data);
+        ++numMembers;
+    } while (result->NextRow());
+
+    LOG_INFO("server.loading", ">> Loaded {} spawn group members in {} ms", numMembers, GetMSTimeDiffToNow(oldMSTime));
+    LOG_INFO("server.loading", " ");
+}
+
+void ObjectMgr::OnDeleteSpawnData(SpawnData const* data)
+{
+    auto templateIt = _spawnGroupDataStore.find(data->spawnGroupId);
+    ASSERT(templateIt != _spawnGroupDataStore.end(), "Spawn data is being deleted and has invalid spawn group index {}!", data->spawnGroupId);
+    if (templateIt->second.flags & SPAWNGROUP_FLAG_SYSTEM)
+        return;
+
+    auto pair = _spawnGroupMapStore.equal_range(data->spawnGroupId);
+    for (auto it = pair.first; it != pair.second; ++it)
+    {
+        if (it->second != data)
+            continue;
+        _spawnGroupMapStore.erase(it);
+        return;
+    }
+    ASSERT(false, "Spawn data being removed is member of spawn group {}, but not found in lookup table!", data->spawnGroupId);
+}
+
 void ObjectMgr::LoadQuestRelationsHelper(QuestRelations& map, std::string const& table, bool starter, bool go)
 {
     uint32 oldMSTime = getMSTime();
@@ -8979,6 +9259,73 @@ void ObjectMgr::AddProfanityPlayerName(std::string const& name)
     }
 }
 
+void ObjectMgr::LoadChatFilter()
+{
+    uint32 oldMSTime = getMSTime();
+
+    _chatFilterAutomaton.reset();                               // need for reload case
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAT_FILTER);
+    PreparedQueryResult result = CharacterDatabase.Query(stmt);
+
+    if (!result)
+    {
+        LOG_WARN("server.loading", ">> Loaded 0 chat filter words. DB table `chat_filter` is empty!");
+        LOG_INFO("server.loading", " ");
+        return;
+    }
+
+    auto automaton = std::make_unique<Acore::AhoCorasick<wchar_t>>();
+    uint32 count = 0;
+
+    do
+    {
+        Field* fields = result->Fetch();
+        std::string word = fields[1].Get<std::string>();
+
+        if (word.empty())
+            continue;
+
+        std::wstring wstr;
+        if (!Utf8toWStr(word, wstr))
+        {
+            LOG_ERROR("sql.sql", "Table `chat_filter` has invalid word: {}", word);
+            continue;
+        }
+
+        wstrToLower(wstr);
+
+        if (wstr.empty())
+            continue;
+
+        automaton->Insert(wstr);
+        ++count;
+    } while (result->NextRow());
+
+    if (count > 0)
+    {
+        automaton->Build();
+        _chatFilterAutomaton = std::move(automaton);
+    }
+
+    LOG_INFO("server.loading", ">> Loaded {} chat filter words in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
+    LOG_INFO("server.loading", " ");
+}
+
+bool ObjectMgr::IsChatFiltered(std::string_view text) const
+{
+    if (!_chatFilterAutomaton || text.empty())
+        return false;
+
+    std::wstring wtext;
+    if (!Utf8toWStr(text, wtext))
+        return false;
+
+    wstrToLower(wtext);
+
+    return _chatFilterAutomaton->ContainsAny(wtext);
+}
+
 enum LanguageType
 {
     LT_BASIC_LATIN    = 0x0000,
@@ -9091,6 +9438,13 @@ uint8 ObjectMgr::CheckPlayerName(std::string_view name, bool create)
     return CHAR_NAME_SUCCESS;
 }
 
+uint32 ObjectMgr::GetMaxQuestRequiredSkillPoints()
+{
+    // 450 is the 3.3.5a client maximum; a lower MaxPlayerLevel only delays reaching it
+    static constexpr uint32 MAX_WOTLK_SKILL_VALUE = 450;
+    return std::max<uint32>(MAX_WOTLK_SKILL_VALUE, sWorld->GetConfigMaxSkillValue());
+}
+
 bool ObjectMgr::IsValidCharterName(std::string_view name)
 {
     std::wstring wname;
@@ -9117,7 +9471,7 @@ bool ObjectMgr::IsValidCharterName(std::string_view name)
     return isValidString(wname, strictMask, true);
 }
 
-bool ObjectMgr::IsValidChannelName(const std::string& name)
+bool ObjectMgr::IsValidChannelName(std::string const& name)
 {
     std::wstring wname;
     if (!Utf8toWStr(name, wname))
@@ -9329,10 +9683,12 @@ bool ObjectMgr::LoadAcoreStrings()
     uint32 oldMSTime = getMSTime();
 
     _acoreStringStore.clear(); // for reload case
-    QueryResult result = WorldDatabase.Query("SELECT entry, content_default, locale_koKR, locale_frFR, locale_deDE, locale_zhCN, locale_zhTW, locale_esES, locale_esMX, locale_ruRU FROM acore_string");
+
+    //                                               0      1
+    QueryResult result = WorldDatabase.Query("SELECT entry, content_default FROM acore_string");
     if (!result)
     {
-        LOG_WARN("server.loading", ">> Loaded 0 acore strings. DB table `acore_strings` is empty.");
+        LOG_WARN("server.loading", ">> Loaded 0 acore strings. DB table `acore_string` is empty.");
         LOG_INFO("server.loading", " ");
         return false;
     }
@@ -9347,9 +9703,36 @@ bool ObjectMgr::LoadAcoreStrings()
 
         data.Content.resize(DEFAULT_LOCALE + 1);
 
-        for (uint8 i = 0; i < TOTAL_LOCALES; ++i)
-            AddLocaleString(fields[i + 1].Get<std::string>(), LocaleConstant(i), data.Content);
+        // content_default holds enUS
+        AddLocaleString(fields[1].Get<std::string>(), DEFAULT_LOCALE, data.Content);
     } while (result->NextRow());
+
+    // Texts in all other locales, including the ones registered by modules
+    //                                     0      1       2
+    result = WorldDatabase.Query("SELECT entry, locale, content FROM acore_string_locale");
+    if (result)
+    {
+        do
+        {
+            Field* fields = result->Fetch();
+
+            uint32 entry = fields[0].Get<uint32>();
+
+            auto itr = _acoreStringStore.find(entry);
+            if (itr == _acoreStringStore.end())
+            {
+                LOG_ERROR("sql.sql", "Table `acore_string_locale` has entry {} that is not in `acore_string`, skipped.",
+                    entry);
+                continue;
+            }
+
+            LocaleConstant locale = GetLocaleByName(fields[1].Get<std::string>());
+            if (locale == LOCALE_enUS)
+                continue;
+
+            AddLocaleString(fields[2].Get<std::string>(), locale, itr->second.Content);
+        } while (result->NextRow());
+    }
 
     LOG_INFO("server.loading", ">> Loaded {} Acore Strings in {} ms", (uint32)_acoreStringStore.size(), GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
@@ -9371,6 +9754,19 @@ std::string ObjectMgr::GetAcoreString(uint32 entry, LocaleConstant locale) const
     std::string msg = Acore::StringFormat("No entry for acore_string ({}) in DB.", entry);
     LOG_ERROR("sql.sql", msg);
     return msg;
+}
+
+void ObjectMgr::AddAcoreStringForTest(uint32 entry, LocaleConstant locale, std::string content)
+{
+    if (static_cast<uint32>(locale) >= TOTAL_LOCALES || content.empty())
+        return;
+
+    AddLocaleString(std::move(content), locale, _acoreStringStore[entry].Content);
+}
+
+void ObjectMgr::RemoveAcoreStringForTest(uint32 entry)
+{
+    _acoreStringStore.erase(entry);
 }
 
 void ObjectMgr::LoadFishingBaseSkillLevel()
@@ -9580,7 +9976,7 @@ GameTele const* ObjectMgr::GetGameTele(std::string_view name, bool exactSearch) 
     wstrToLower(wname);
 
     // Alternative first GameTele what contains wnameLow as substring in case no GameTele location found
-    const GameTele* alt = nullptr;
+    GameTele const* alt = nullptr;
     for (GameTeleContainer::const_iterator itr = _gameTeleStore.begin(); itr != _gameTeleStore.end(); ++itr)
     {
         if (itr->second.wnameLow == wname)
@@ -9719,6 +10115,7 @@ void ObjectMgr::LoadTrainers()
 
     // For reload case
     _trainers.clear();
+    _classTrainers.clear();
 
     std::unordered_map<int32, std::vector<Trainer::Spell>> spellsByTrainer;
     if (QueryResult trainerSpellsResult = WorldDatabase.Query("SELECT TrainerId, SpellId, MoneyCost, ReqSkillLine, ReqSkillRank, ReqAbility1, ReqAbility2, ReqAbility3, ReqLevel FROM trainer_spell"))
@@ -9795,7 +10192,18 @@ void ObjectMgr::LoadTrainers()
                 spellsByTrainer.erase(spellsItr);
             }
 
-            _trainers.emplace(std::piecewise_construct, std::forward_as_tuple(trainerId), std::forward_as_tuple(trainerId, trainerType, requirement, std::move(greeting), std::move(spells)));
+            auto [it, isNew] = _trainers.emplace(std::piecewise_construct, std::forward_as_tuple(trainerId), std::forward_as_tuple(trainerId, trainerType, requirement, std::move(greeting), std::move(spells)));
+            ASSERT(isNew);
+            if (trainerType == Trainer::Type::Class)
+            {
+                if (!requirement || requirement >= MAX_CLASSES)
+                    LOG_ERROR("sql.sql", "Table `trainer` has invalid class requirement for trainer {}, ignoring");
+                else
+                {
+                    uint8 classId = static_cast<uint8>(requirement);
+                    _classTrainers[classId].push_back(&it->second);
+                }
+            }
         } while (trainersResult->NextRow());
     }
 

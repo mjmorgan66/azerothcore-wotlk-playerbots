@@ -46,12 +46,7 @@ enum Spells
 struct boss_talon_king_ikiss : public BossAI
 {
     boss_talon_king_ikiss(Creature* creature) : BossAI(creature, DATA_IKISS), _spoken(false)
-    {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
+    {    }
 
     void Reset() override
     {
@@ -89,9 +84,9 @@ struct boss_talon_king_ikiss : public BossAI
         ScriptedAI::MoveInLineOfSight(who);
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         Talk(SAY_AGGRO);
         scheduler.Schedule(5s, [this](TaskContext context)
         {

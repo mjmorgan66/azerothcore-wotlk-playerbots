@@ -17,13 +17,14 @@
 
 #include "AreaDefines.h"
 #include "Battleground.h"
-#include "CreatureScript.h"
+#include "DBCStores.h"
 #include "ObjectMgr.h"
 #include "Pet.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
 #include "SkillDiscovery.h"
 #include "SpellAuraEffects.h"
+#include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
@@ -190,9 +191,18 @@ enum Heartpierce
     SPELL_INVIGORATION_MANA_HERO    = 71888
 };
 
+enum MeteoricInspiration
+{
+    SPELL_PENANCE_R1_HEAL_CHANNEL           = 47757,
+    SPELL_PENANCE_R1_DAMAGE_CHANNEL         = 47758,
+    SPELL_BEACON_OF_LIGHT_HOLY_LIGHT        = 53652,
+    SPELL_BEACON_OF_LIGHT_FLASH_OF_LIGHT    = 53653,
+    SPELL_BEACON_OF_LIGHT_HOLY_SHOCK        = 53654
+};
+
 enum MarkOfConquest
 {
-    SPELL_MARK_OF_CONQUEST_ENERGIZE = 33671
+    SPELL_MARK_OF_CONQUEST_ENERGIZE = 39599
 };
 
 enum PersistentShieldMisc
@@ -215,25 +225,9 @@ enum UnstablePower
     SPELL_UNSTABLE_POWER_AURA = 24659
 };
 
-enum CommendationOfKaelthas
-{
-    SPELL_COMMENDATION_OF_KAELTHAS = 45480
-};
-
-enum CorpseTongueCoin
-{
-    SPELL_CORPSE_TONGUE_COIN        = 71633,
-    SPELL_CORPSE_TONGUE_COIN_HERO   = 71634
-};
-
 enum CrystalSpireOfKarabor
 {
     SPELL_CRYSTAL_SPIRE_OF_KARABOR_MANA = 35476
-};
-
-enum SoulHarvestersCharm
-{
-    SPELL_SOUL_HARVESTERS_CHARM     = 60513
 };
 
 enum SunwellExaltedNeck
@@ -259,12 +253,6 @@ enum TinyAbominationInAJar
 enum TotemOfFlowingWater
 {
     SPELL_TOTEM_OF_FLOWING_WATER_MANA = 28857
-};
-
-enum PetrifiedTwilightScale
-{
-    SPELL_PETRIFIED_TWILIGHT_SCALE_HC = 75480,
-    SPELL_PETRIFIED_TWILIGHT_SCALE    = 75477
 };
 
 enum ShardOfTheScale
@@ -332,44 +320,73 @@ class spell_item_titanium_seal_of_dalaran : public SpellScript
     }
 };
 
-enum AmplifyDish
+// 13180 - Gnomish Mind Control Cap
+// 67799 - Mind Amplification Dish
+enum AmplificationDish
 {
-    SPELL_AMPLIFY_30S               = 13180,
-    SPELL_AMPLIFY_10S               = 67799,
-    SPELL_MENTAL_BATTLE             = 67810,
-    SPELL_AMPLIFY_CHARM_30S         = 13181,
-    SPELL_AMPLIFY_CHARM_10S         = 26740,
+    SPELL_MIND_CONTROL_CAP             = 13180, // Gnomish Mind Control cap
+    SPELL_AMPLIFICATION_DISH           = 67799, // Mind Amplification Dish
+    SPELL_MENTAL_BATTLE                = 67810,
+    SPELL_MIND_CONTROL_CAP_CHARM_30S   = 13181,
+    SPELL_MIND_CONTROL_CAP_CHARM_10S   = 26740,
+    SPELL_DULLARD                      = 67809,
 };
 
 class spell_item_mind_amplify_dish : public SpellScript
 {
     PrepareSpellScript(spell_item_mind_amplify_dish)
 
+    bool Load() override
+    {
+        return GetCastItem() != nullptr;
+    }
+
+    bool Validate(SpellInfo const* /*spell*/) override
+    {
+        return ValidateSpellInfo({ SPELL_MIND_CONTROL_CAP_CHARM_10S, SPELL_MIND_CONTROL_CAP_CHARM_30S, SPELL_DULLARD, SPELL_MENTAL_BATTLE });
+    }
+
     void OnDummyEffect(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
 
         Unit* caster = GetCaster();
-        if (Player* player = caster->ToPlayer())
+        Unit* target = GetHitUnit();
+        if (!caster || !target)
+            return;
+
+        // little protection
+        if (target->ToCreature() && target->ToCreature()->GetCreatureTemplate()->rank > CREATURE_ELITE_NORMAL)
+                return;
+
+        uint32 charmSpell = GetSpellInfo()->Id == SPELL_AMPLIFICATION_DISH ? SPELL_MIND_CONTROL_CAP_CHARM_10S : SPELL_MIND_CONTROL_CAP_CHARM_30S;
+
+        // 5% of the time - Backfire
+        // 65% of the time - Successful Mind Control.
+        // 30% of the time - Unsuccessful Mind Control.
+        int32 backfire = 5;
+        int32 failure = 30;
+
+        // Increased chance of failure when used against targets over level 60.
+        bool isIncreasedChanceOfFailure = GetSpellInfo()->Id == SPELL_MIND_CONTROL_CAP && target->GetLevel() > 60;
+        if (isIncreasedChanceOfFailure)
         {
-            if (Unit* target = GetHitUnit())
-            {
-                // little protection
-                if (target->ToCreature())
-                    if (target->ToCreature()->GetCreatureTemplate()->rank > CREATURE_ELITE_NORMAL)
-                        return;
-
-                if (GetSpellInfo()->Id != SPELL_AMPLIFY_10S)
-                    if (target->GetLevel() > 60)
-                        return;
-
-                uint8 pct = std::max(0, 20 + player->GetLevel() - target->GetLevel());
-                if (roll_chance_i(pct))
-                    player->CastSpell(target, SPELL_MENTAL_BATTLE, true);
-                else if (roll_chance_i(pct))
-                    player->CastSpell(target, GetSpellInfo()->Id == SPELL_AMPLIFY_10S ? SPELL_AMPLIFY_CHARM_10S : SPELL_AMPLIFY_CHARM_30S, true);
-            }
+            backfire = 20; // not verified
+            failure = 45; // not verified
         }
+
+        int32 roll = irand(0, 99);
+        if (roll < backfire)
+            target->CastSpell(caster, charmSpell, true, GetCastItem());
+        else if (roll < backfire + failure)
+        {
+            if (roll_chance_i(50)) // not verified
+                caster->CastSpell(target, SPELL_MENTAL_BATTLE, true, GetCastItem());
+            else
+                caster->CastSpell(caster, SPELL_DULLARD, true, GetCastItem());
+        }
+        else // success
+            caster->CastSpell(target, charmSpell, true, GetCastItem());
     }
 
     void Register() override
@@ -555,15 +572,31 @@ class spell_item_toy_train_set : public SpellScript
 {
     PrepareSpellScript(spell_item_toy_train_set)
 
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.remove_if([](WorldObject const* target) { return !target->IsPlayer(); });
+    }
+
     void HandleScriptEffect(SpellEffIndex effIndex)
     {
         PreventHitDefaultEffect(effIndex);
-        if (Unit* target = GetHitUnit())
-            target->HandleEmoteCommand(EMOTE_ONESHOT_TRAIN);
+        Player* target = GetHitPlayer();
+        if (!target)
+            return;
+
+        target->HandleEmoteCommand(EMOTE_ONESHOT_TRAIN);
+
+        // EmotesTextSound.dbc holds the per race/gender "choo choo" voice line. SMSG_EMOTE only carries
+        // the animation, and EMOTE_ONESHOT_TRAIN is not enough for the client to pick the sound itself.
+        uint8 const race = target->getRace();
+        uint8 const gender = target->getGender();
+        if (EmotesTextSoundEntry const* soundEntry = FindTextSoundEmoteFor(TEXT_EMOTE_TRAIN, race, gender))
+            target->PlayDistanceSound(soundEntry->SoundId);
     }
 
     void Register() override
     {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_item_toy_train_set::FilterTargets, EFFECT_ALL, TARGET_UNIT_SRC_AREA_ALLY);
         OnEffectHitTarget += SpellEffectFn(spell_item_toy_train_set::HandleScriptEffect, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
     }
 };
@@ -740,10 +773,8 @@ class spell_item_essence_of_life : public AuraScript
     bool CheckProc(ProcEventInfo& eventInfo)
     {
         SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
-        if (!spellInfo || !spellInfo->HasEffect(SPELL_EFFECT_HEAL))
-        {
+        if (!spellInfo || (!spellInfo->HasEffect(SPELL_EFFECT_HEAL) && !spellInfo->HasAura(SPELL_AURA_PERIODIC_HEAL)))
             return false;
-        }
 
         return spellInfo->ManaCost > 0 || spellInfo->ManaCostPercentage > 0 || (spellInfo->SpellFamilyName == SPELLFAMILY_PALADIN && spellInfo->SpellIconID == 156);
     }
@@ -810,27 +841,25 @@ class spell_item_feast : public SpellScript
         Unit* caster = GetCaster();
         if (Player* player = caster->ToPlayer())
         {
-            LocaleConstant loc_idx = player->GetSession()->GetSessionDbLocaleIndex();
-
+            uint32 textId = 0;
             switch (GetSpellInfo()->Id)
             {
                 case SPELL_GREAT_FEAST:
-                    if (BroadcastText const* bct = sObjectMgr->GetBroadcastText(GREAT_FEAST_BROADCAST_TEXT_ID_PREPARE))
-                        player->TextEmote(bct->GetText(loc_idx, player->getGender()), player);
+                    textId = GREAT_FEAST_BROADCAST_TEXT_ID_PREPARE;
                     break;
                 case SPELL_FISH_FEAST:
-                    if (BroadcastText const* bct = sObjectMgr->GetBroadcastText(FISH_FEAST_BROADCAST_TEXT_ID_PREPARE))
-                        player->TextEmote(bct->GetText(loc_idx, player->getGender()), player);
+                    textId = FISH_FEAST_BROADCAST_TEXT_ID_PREPARE;
                     break;
                 case SPELL_SMALL_FEAST:
-                    if (BroadcastText const* bct = sObjectMgr->GetBroadcastText(SMALL_FEAST_BROADCAST_TEXT_ID_PREPARE))
-                        player->TextEmote(bct->GetText(loc_idx, player->getGender()), player);
+                    textId = SMALL_FEAST_BROADCAST_TEXT_ID_PREPARE;
                     break;
                 case SPELL_GIGANTIC_FEAST:
-                    if (BroadcastText const* bct = sObjectMgr->GetBroadcastText(GIGANTIC_FEAST_BROADCAST_TEXT_ID_PREPARE))
-                        player->TextEmote(bct->GetText(loc_idx, player->getGender()), player);
+                    textId = GIGANTIC_FEAST_BROADCAST_TEXT_ID_PREPARE;
+                    break;
+                default:
                     break;
             }
+            player->Unit::TextEmote(textId, player);
         }
     }
 
@@ -1188,33 +1217,39 @@ class spell_item_trauma : public AuraScript
     }
 };
 
+enum BloodReserve
+{
+    SPELL_BLOOD_RESERVE_HEAL = 64569
+};
+
 class spell_item_blood_draining_enchant : public AuraScript
 {
     PrepareAuraScript(spell_item_blood_draining_enchant);
 
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_BLOOD_RESERVE_HEAL });
+    }
+
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        Unit* target = eventInfo.GetActionTarget();
+        return target && target->HealthBelowPct(35);
+    }
+
     void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& eventInfo)
     {
         PreventDefaultAction();
-        if (!eventInfo.GetActionTarget() || !eventInfo.GetDamageInfo() || (eventInfo.GetActionTarget()->GetHealth() - eventInfo.GetDamageInfo()->GetDamage()) >= eventInfo.GetActionTarget()->CountPctFromMaxHealth(35))
-        {
-            return;
-        }
-
-        if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(64569 /*SPELL_BLOOD_RESERVE*/))
-        {
-            int32 basepoints = spellInfo->Effects[EFFECT_0].CalcValue() * this->GetStackAmount();
-            eventInfo.GetActionTarget()->CastCustomSpell(spellInfo->Id, SPELLVALUE_BASE_POINT0, basepoints, eventInfo.GetActionTarget(), true);
-            eventInfo.GetActionTarget()->RemoveAurasDueToSpell(GetSpellInfo()->Id); // Remove rest auras
-        }
-
-        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(64569 /*SPELL_BLOOD_RESERVE*/);
-        int32 basepoints = spellInfo->Effects[EFFECT_0].CalcValue() * this->GetStackAmount();
-        eventInfo.GetActionTarget()->CastCustomSpell(spellInfo->Id, SPELLVALUE_BASE_POINT0, basepoints, eventInfo.GetActionTarget(), true);
-        eventInfo.GetActionTarget()->RemoveAurasDueToSpell(GetSpellInfo()->Id); // Remove rest auras
+        Unit* target = eventInfo.GetActionTarget();
+        SpellInfo const* healInfo = sSpellMgr->AssertSpellInfo(SPELL_BLOOD_RESERVE_HEAL);
+        int32 basepoints = healInfo->Effects[EFFECT_0].CalcValue() * GetStackAmount();
+        target->CastCustomSpell(SPELL_BLOOD_RESERVE_HEAL, SPELLVALUE_BASE_POINT0, basepoints, target, true);
+        target->RemoveAurasDueToSpell(GetId());
     }
 
     void Register() override
     {
+        DoCheckProc += AuraCheckProcFn(spell_item_blood_draining_enchant::CheckProc);
         OnEffectProc += AuraEffectProcFn(spell_item_blood_draining_enchant::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
@@ -1612,7 +1647,7 @@ class spell_item_valanyr_hammer_of_ancient_kings : public AuraScript
 
     bool CheckProc(ProcEventInfo& eventInfo)
     {
-        return eventInfo.GetHealInfo() && eventInfo.GetHealInfo()->GetHeal() > 0;
+        return eventInfo.GetHealInfo() && eventInfo.GetHealInfo()->GetEffectiveHeal() > 0;
     }
 
     void Register() override
@@ -3309,41 +3344,6 @@ class spell_item_complete_raptor_capture : public SpellScript
     }
 };
 
-enum ImpaleLeviroth
-{
-    NPC_LEVIROTH                = 26452,
-    SPELL_LEVIROTH_SELF_IMPALE  = 49882,
-};
-
-class spell_item_impale_leviroth : public SpellScript
-{
-    PrepareSpellScript(spell_item_impale_leviroth);
-
-    bool Validate(SpellInfo const* /*spell*/) override
-    {
-        if (!sObjectMgr->GetCreatureTemplate(NPC_LEVIROTH))
-            return false;
-        return true;
-    }
-
-    void HandleDummy(SpellEffIndex /* effIndex */)
-    {
-        if (Creature* target = GetHitCreature())
-            if (target->GetEntry() == NPC_LEVIROTH && target->HealthAbovePct(94))
-            {
-                target->CastSpell(target, SPELL_LEVIROTH_SELF_IMPALE, true);
-                target->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, 150);
-                target->SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, 200);
-                target->LowerPlayerDamageReq(target->GetMaxHealth());
-            }
-    }
-
-    void Register() override
-    {
-        OnEffectHitTarget += SpellEffectFn(spell_item_impale_leviroth::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
-    }
-};
-
 enum BrewfestMountTransformation
 {
     SPELL_MOUNT_RAM_100                         = 43900,
@@ -3547,7 +3547,7 @@ class spell_item_rocket_boots : public SpellScript
         if (Battleground* bg = caster->GetBattleground())
             bg->EventPlayerDroppedFlag(caster);
 
-        caster->RemoveSpellCooldown(SPELL_ROCKET_BOOTS_PROC);
+        caster->GetSpellHistory()->ResetCooldown(SPELL_ROCKET_BOOTS_PROC);
         caster->CastSpell(caster, SPELL_ROCKET_BOOTS_PROC, true, nullptr);
     }
 
@@ -3562,6 +3562,24 @@ class spell_item_rocket_boots : public SpellScript
     {
         OnCheckCast += SpellCheckCastFn(spell_item_rocket_boots::CheckCast);
         OnEffectHitTarget += SpellEffectFn(spell_item_rocket_boots::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 55001 - Flexweave Underlay (Parachute)
+class spell_item_flexweave_underlay : public SpellScript
+{
+    PrepareSpellScript(spell_item_flexweave_underlay);
+
+    SpellCastResult CheckCast()
+    {
+        if (GetCaster()->IsFlying() || GetCaster()->IsFalling())
+            return SPELL_CAST_OK;
+        return SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_item_flexweave_underlay::CheckCast);
     }
 };
 
@@ -3723,7 +3741,11 @@ class spell_item_refocus : public SpellScript
         if (!caster || !caster->IsClass(CLASS_HUNTER, CLASS_CONTEXT_ABILITY))
             return;
 
-        caster->RemoveCategoryCooldown(SPELL_CATEGORY_AIMED_MULTI);
+        caster->GetSpellHistory()->ResetCooldowns([](SpellHistory::CooldownStorageType::iterator itr) -> bool
+        {
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(itr->first);
+            return itr->second.CategoryId == SPELL_CATEGORY_AIMED_MULTI || (spellInfo && spellInfo->GetCategory() == SPELL_CATEGORY_AIMED_MULTI);
+        }, true);
     }
 
     void Register() override
@@ -4355,7 +4377,7 @@ class spell_item_luffa : public SpellScript
             for (Unit::AuraApplicationMap::const_iterator itr = auras.begin(); itr != auras.end(); ++itr)
             {
                 Aura const* aura = itr->second->GetBase();
-                if (!(aura->GetSpellInfo()->GetAllEffectsMechanicMask() & (1 << MECHANIC_BLEED)) || aura->GetCasterLevel() > 60 || aura->GetSpellInfo()->IsPositive())
+                if (!(aura->GetSpellInfo()->GetAllEffectsMechanicMask() & (1ULL << MECHANIC_BLEED)) || aura->GetCasterLevel() > 60 || aura->GetSpellInfo()->IsPositive())
                     continue;
 
                 return SPELL_CAST_OK;
@@ -4375,7 +4397,7 @@ class spell_item_luffa : public SpellScript
             for (Unit::AuraApplicationMap::const_iterator itr = auras.begin(); itr != auras.end(); ++itr)
             {
                 Aura const* aura = itr->second->GetBase();
-                if (!(aura->GetSpellInfo()->GetAllEffectsMechanicMask() & (1 << MECHANIC_BLEED)) || aura->GetCasterLevel() > 60 || aura->GetSpellInfo()->IsPositive())
+                if (!(aura->GetSpellInfo()->GetAllEffectsMechanicMask() & (1ULL << MECHANIC_BLEED)) || aura->GetCasterLevel() > 60 || aura->GetSpellInfo()->IsPositive())
                     continue;
 
                 player->RemoveAurasDueToSpell(aura->GetId(), aura->GetCasterGUID());
@@ -4660,6 +4682,37 @@ using spell_item_thunder_capacitor = spell_item_trinket_stack<SPELL_THUNDER_CAPA
 using spell_item_toc25_caster_trinket_normal = spell_item_trinket_stack<SPELL_TOC25_CASTER_TRINKET_NORMAL_STACK, SPELL_TOC25_CASTER_TRINKET_NORMAL_TRIGGER>;
 using spell_item_toc25_caster_trinket_heroic = spell_item_trinket_stack<SPELL_TOC25_CASTER_TRINKET_HEROIC_STACK, SPELL_TOC25_CASTER_TRINKET_HEROIC_TRIGGER>;
 
+// Applying a HoT heals nothing yet, so its hit is a no damage/heal event. Let only that one through, from a
+// spell with a power cost, so buffs, drinks, crafting and item casts such as bandages still can't proc it.
+static bool IsDamageHealOrHoTCast(ProcEventInfo& eventInfo)
+{
+    if (!(eventInfo.GetSpellTypeMask() & PROC_SPELL_TYPE_NO_DMG_HEAL))
+        return true;
+
+    SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+    return spellInfo && spellInfo->HasAura(SPELL_AURA_PERIODIC_HEAL) && (spellInfo->ManaCost > 0 || spellInfo->ManaCostPercentage > 0);
+}
+
+// 49622 - Bonus Mana Regen (Je'Tze's Bell)
+// 60490 - Embrace of the Spider
+// 60519 - Spark of Life
+// 64738 - Show of Faith
+// 65002 - Bonus Mana Regen (Sif's Remembrance)
+class spell_item_proc_on_hot_cast : public AuraScript
+{
+    PrepareAuraScript(spell_item_proc_on_hot_cast);
+
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        return IsDamageHealOrHoTCast(eventInfo);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_item_proc_on_hot_cast::CheckProc);
+    }
+};
+
 // 60510 - Soul Preserver
 class spell_item_soul_preserver : public AuraScript
 {
@@ -4673,6 +4726,11 @@ class spell_item_soul_preserver : public AuraScript
             SPELL_SOUL_PRESERVER_PRIEST,
             SPELL_SOUL_PRESERVER_SHAMAN
         });
+    }
+
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        return IsDamageHealOrHoTCast(eventInfo);
     }
 
     void HandleProc(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
@@ -4702,6 +4760,7 @@ class spell_item_soul_preserver : public AuraScript
 
     void Register() override
     {
+        DoCheckProc += AuraCheckProcFn(spell_item_soul_preserver::CheckProc);
         OnEffectProc += AuraEffectProcFn(spell_item_soul_preserver::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
@@ -5689,67 +5748,30 @@ class spell_item_unstable_power : public AuraScript
     }
 };
 
-// 45478 - Commendation of Kael'thas
-class spell_item_commendation_of_kaelthas : public AuraScript
+// 45057 - Evasive Maneuvers (Commendation of Kael'thas)
+// 52420 - Deflection (Soul Harvester's Charm)
+// 71634 - Item - Icecrown 25 Normal Tank Trinket 1 (Corpse Tongue Coin)
+// 71640 - Item - Icecrown 25 Heroic Tank Trinket 1 (Corpse Tongue Coin (Heroic))
+// 75475 - Item - Chamber of Aspects 25 Tank Trinket (Petrified Twilight Scale)
+// 75481 - Item - Chamber of Aspects 25 Heroic Tank Trinket (Petrified Twilight Scale (Heroic))
+// Trinkets that proc only when a melee hit drops you below EFFECT_0 % HP.
+class spell_item_proc_below_pct_damaged : public AuraScript
 {
-    PrepareAuraScript(spell_item_commendation_of_kaelthas);
+    PrepareAuraScript(spell_item_proc_below_pct_damaged);
 
     bool CheckProc(ProcEventInfo& eventInfo)
     {
-        if (HealInfo* healInfo = eventInfo.GetHealInfo())
-            if (Unit* target = healInfo->GetTarget())
-                if (target->GetHealth() + healInfo->GetEffectiveHeal() >= target->GetMaxHealth())
-                    return true;
-        return false;
+        DamageInfo* damageInfo = eventInfo.GetDamageInfo();
+        if (!damageInfo || !damageInfo->GetDamage())
+            return false;
+
+        int32 pct = GetSpellInfo()->Effects[EFFECT_0].CalcValue();
+        return eventInfo.GetActionTarget()->HealthBelowPctDamaged(pct, damageInfo->GetDamage());
     }
 
     void Register() override
     {
-        DoCheckProc += AuraCheckProcFn(spell_item_commendation_of_kaelthas::CheckProc);
-    }
-};
-
-// 71632 - Corpse Tongue Coin
-class spell_item_corpse_tongue_coin : public AuraScript
-{
-    PrepareAuraScript(spell_item_corpse_tongue_coin);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_CORPSE_TONGUE_COIN });
-    }
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        eventInfo.GetActor()->CastSpell((Unit*)nullptr, SPELL_CORPSE_TONGUE_COIN, true, nullptr, GetEffect(EFFECT_0));
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_item_corpse_tongue_coin::HandleProc);
-    }
-};
-
-// 71639 - Corpse Tongue Coin (Heroic)
-class spell_item_corpse_tongue_coin_heroic : public AuraScript
-{
-    PrepareAuraScript(spell_item_corpse_tongue_coin_heroic);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_CORPSE_TONGUE_COIN_HERO });
-    }
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        eventInfo.GetActor()->CastSpell((Unit*)nullptr, SPELL_CORPSE_TONGUE_COIN_HERO, true, nullptr, GetEffect(EFFECT_0));
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_item_corpse_tongue_coin_heroic::HandleProc);
+        DoCheckProc += AuraCheckProcFn(spell_item_proc_below_pct_damaged::CheckProc);
     }
 };
 
@@ -5768,28 +5790,6 @@ class spell_item_crystal_spire_of_karabor : public AuraScript
     void Register() override
     {
         DoCheckProc += AuraCheckProcFn(spell_item_crystal_spire_of_karabor::CheckProc);
-    }
-};
-
-// 60512 - Soul Harvester's Charm
-class spell_item_soul_harvesters_charm : public AuraScript
-{
-    PrepareAuraScript(spell_item_soul_harvesters_charm);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_SOUL_HARVESTERS_CHARM });
-    }
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        eventInfo.GetActor()->CastSpell((Unit*)nullptr, SPELL_SOUL_HARVESTERS_CHARM, true, nullptr, GetEffect(EFFECT_0));
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_item_soul_harvesters_charm::HandleProc);
     }
 };
 
@@ -6008,50 +6008,6 @@ class spell_item_totem_of_flowing_water : public AuraScript
     }
 };
 
-// 75466 - Petrified Twilight Scale
-class spell_item_petrified_twilight_scale : public AuraScript
-{
-    PrepareAuraScript(spell_item_petrified_twilight_scale);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_PETRIFIED_TWILIGHT_SCALE });
-    }
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        eventInfo.GetActionTarget()->CastSpell((Unit*)nullptr, SPELL_PETRIFIED_TWILIGHT_SCALE, true, nullptr, GetEffect(EFFECT_0));
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_item_petrified_twilight_scale::HandleProc);
-    }
-};
-
-// 75473 - Petrified Twilight Scale (Heroic)
-class spell_item_petrified_twilight_scale_heroic : public AuraScript
-{
-    PrepareAuraScript(spell_item_petrified_twilight_scale_heroic);
-
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_PETRIFIED_TWILIGHT_SCALE_HC });
-    }
-
-    void HandleProc(ProcEventInfo& eventInfo)
-    {
-        PreventDefaultAction();
-        eventInfo.GetActionTarget()->CastSpell((Unit*)nullptr, SPELL_PETRIFIED_TWILIGHT_SCALE_HC, true, nullptr, GetEffect(EFFECT_0));
-    }
-
-    void Register() override
-    {
-        OnProc += AuraProcFn(spell_item_petrified_twilight_scale_heroic::HandleProc);
-    }
-};
-
 // 69739 - Purified Shard of the Scale
 class spell_item_purified_shard_of_the_scale : public AuraScript
 {
@@ -6170,6 +6126,75 @@ class spell_item_living_root_of_the_wildheart : public AuraScript
     }
 };
 
+// 64999 - Meteoric Inspiration
+class spell_item_meteoric_inspiration : public AuraScript
+{
+    PrepareAuraScript(spell_item_meteoric_inspiration);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo(
+        {
+            SPELL_PENANCE_R1_HEAL_CHANNEL,
+            SPELL_PENANCE_R1_DAMAGE_CHANNEL,
+            SPELL_BEACON_OF_LIGHT_HOLY_LIGHT,
+            SPELL_BEACON_OF_LIGHT_FLASH_OF_LIGHT,
+            SPELL_BEACON_OF_LIGHT_HOLY_SHOCK
+        });
+    }
+
+    static bool HasManaCost(SpellInfo const* spellInfo)
+    {
+        return spellInfo->PowerType == POWER_MANA && (spellInfo->ManaCost || spellInfo->ManaCostPercentage);
+    }
+
+    // Penance channels cost no mana and nothing links them back to the 47540 cast
+    static bool IsPenanceChannel(SpellInfo const* spellInfo)
+    {
+        return spellInfo->IsRankOf(sSpellMgr->AssertSpellInfo(SPELL_PENANCE_R1_HEAL_CHANNEL)) ||
+            spellInfo->IsRankOf(sSpellMgr->AssertSpellInfo(SPELL_PENANCE_R1_DAMAGE_CHANNEL));
+    }
+
+    bool CheckProc(ProcEventInfo& eventInfo)
+    {
+        Spell const* spell = eventInfo.GetProcSpell();
+        if (!spell)
+            return false;
+
+        SpellInfo const* spellInfo = spell->GetSpellInfo();
+
+        // totems cast by Call of the Elements are triggered
+        if (!spell->IsTriggered() || spellInfo->HasAttribute(SPELL_ATTR7_CAN_BE_MULTI_CAST))
+            return HasManaCost(spellInfo);
+
+        if (!spellInfo->HasAttribute(SPELL_ATTR3_NOT_A_PROC))
+            return false;
+
+        switch (spellInfo->Id)
+        {
+            case SPELL_BEACON_OF_LIGHT_HOLY_LIGHT:
+            case SPELL_BEACON_OF_LIGHT_FLASH_OF_LIGHT:
+            case SPELL_BEACON_OF_LIGHT_HOLY_SHOCK:
+            {
+                // copy is cast inside the source heal's hit, so the generic slot still holds that heal.
+                // 53654 also copies Lay on Hands, so the copy's id alone can't tell
+                Spell const* origin = eventInfo.GetActor()->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+                return origin && HasManaCost(origin->GetSpellInfo());
+            }
+            default:
+                break;
+        }
+
+        SpellInfo const* channel = spell->GetTriggeredByAuraSpellInfo();
+        return channel && channel->IsChanneled() && (HasManaCost(channel) || IsPenanceChannel(channel));
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_item_meteoric_inspiration::CheckProc);
+    }
+};
+
 void AddSC_item_spell_scripts()
 {
     RegisterSpellScript(spell_item_massive_seaforium_charge);
@@ -6264,7 +6289,6 @@ void AddSC_item_spell_scripts()
     RegisterSpellScript(spell_item_socrethars_stone);
     RegisterSpellScript(spell_item_demon_broiled_surprise);
     RegisterSpellScript(spell_item_complete_raptor_capture);
-    RegisterSpellScript(spell_item_impale_leviroth);
     RegisterSpellScript(spell_item_brewfest_mount_transformation);
     RegisterSpellScript(spell_item_nitro_boots);
     RegisterSpellScript(spell_item_teach_language);
@@ -6305,6 +6329,7 @@ void AddSC_item_spell_scripts()
     RegisterSpellScriptWithArgs(spell_item_thunder_capacitor, "spell_item_thunder_capacitor");
     RegisterSpellScriptWithArgs(spell_item_toc25_caster_trinket_normal, "spell_item_toc25_caster_trinket_normal");
     RegisterSpellScriptWithArgs(spell_item_toc25_caster_trinket_heroic, "spell_item_toc25_caster_trinket_heroic");
+    RegisterSpellScript(spell_item_proc_on_hot_cast);
     RegisterSpellScript(spell_item_soul_preserver);
     RegisterSpellScript(spell_item_charm_witch_doctor);
     RegisterSpellScript(spell_item_lifegiving_gem);
@@ -6327,6 +6352,7 @@ void AddSC_item_spell_scripts()
     RegisterSpellScript(spell_item_deathbringers_will_normal);
     RegisterSpellScript(spell_item_deathbringers_will_heroic);
     RegisterSpellScript(spell_item_discerning_eye_beast_dummy);
+    RegisterSpellScript(spell_item_flexweave_underlay);
     RegisterSpellScript(spell_item_frozen_shadoweave);
     RegisterSpellScript(spell_item_healing_touch_refund);
     RegisterSpellScript(spell_item_heartpierce);
@@ -6337,11 +6363,8 @@ void AddSC_item_spell_scripts()
     RegisterSpellScript(spell_item_pet_healing);
     RegisterSpellScript(spell_item_restless_strength);
     RegisterSpellScript(spell_item_unstable_power);
-    RegisterSpellScript(spell_item_commendation_of_kaelthas);
-    RegisterSpellScript(spell_item_corpse_tongue_coin);
-    RegisterSpellScript(spell_item_corpse_tongue_coin_heroic);
+    RegisterSpellScript(spell_item_proc_below_pct_damaged);
     RegisterSpellScript(spell_item_crystal_spire_of_karabor);
-    RegisterSpellScript(spell_item_soul_harvesters_charm);
     RegisterSpellScript(spell_item_sunwell_exalted_caster_neck);
     RegisterSpellScript(spell_item_sunwell_exalted_healer_neck);
     RegisterSpellScript(spell_item_sunwell_exalted_melee_neck);
@@ -6350,9 +6373,8 @@ void AddSC_item_spell_scripts()
     RegisterSpellScript(spell_item_tiny_abomination_in_a_jar);
     RegisterSpellScript(spell_item_tiny_abomination_in_a_jar_hero);
     RegisterSpellScript(spell_item_totem_of_flowing_water);
-    RegisterSpellScript(spell_item_petrified_twilight_scale);
-    RegisterSpellScript(spell_item_petrified_twilight_scale_heroic);
     RegisterSpellScript(spell_item_purified_shard_of_the_scale);
     RegisterSpellScript(spell_item_shiny_shard_of_the_scale);
     RegisterSpellScript(spell_item_living_root_of_the_wildheart);
+    RegisterSpellScript(spell_item_meteoric_inspiration);
 }

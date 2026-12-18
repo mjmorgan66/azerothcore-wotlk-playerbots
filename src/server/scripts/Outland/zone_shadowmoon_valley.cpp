@@ -20,7 +20,6 @@
 #include "Group.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
-#include "ScriptedGossip.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
 
@@ -657,98 +656,6 @@ public:
     };
 };
 
-/*######
-## npc_drake_dealer_hurlunk
-######*/
-
-class npc_drake_dealer_hurlunk : public CreatureScript
-{
-public:
-    npc_drake_dealer_hurlunk() : CreatureScript("npc_drake_dealer_hurlunk") { }
-
-    bool OnGossipSelect(Player* player, Creature* creature, uint32 /*sender*/, uint32 action) override
-    {
-        ClearGossipMenuFor(player);
-        if (action == GOSSIP_ACTION_TRADE)
-            player->GetSession()->SendListInventory(creature->GetGUID());
-
-        return true;
-    }
-
-    bool OnGossipHello(Player* player, Creature* creature) override
-    {
-        if (creature->IsVendor() && player->GetReputationRank(1015) == REP_EXALTED)
-            AddGossipItemFor(player, GOSSIP_ICON_VENDOR, GOSSIP_TEXT_BROWSE_GOODS, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_TRADE);
-
-        SendGossipMenuFor(player, player->GetGossipTextId(creature), creature->GetGUID());
-
-        return true;
-    }
-};
-
-/*######
-## npc_flanis_swiftwing_and_kagrosh
-######*/
-
-enum Flanis : uint32
-{
-    QUEST_THE_FATE_OF_FLANIS    = 10583,
-    ITEM_FLAUNISS_PACK          = 30658,
-    GOSSIP_MENU_FLANIS          = 8356,
-};
-
-enum Kagrosh : uint32
-{
-    QUEST_THE_FATE_OF_KAGROSH   = 10601,
-    ITEM_KAGROSHS_PACK          = 30659,
-    GOSSIP_MENU_KAGROSH         = 8371,
-};
-
-class npcs_flanis_swiftwing_and_kagrosh : public CreatureScript
-{
-public:
-    npcs_flanis_swiftwing_and_kagrosh() : CreatureScript("npcs_flanis_swiftwing_and_kagrosh") { }
-
-    bool OnGossipSelect(Player* player, Creature* /*creature*/, uint32 /*sender*/, uint32 action) override
-    {
-        ClearGossipMenuFor(player);
-        if (action == GOSSIP_ACTION_INFO_DEF + 1)
-        {
-            ItemPosCountVec dest;
-            uint8 msg = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_FLAUNISS_PACK, 1, nullptr);
-            if (msg == EQUIP_ERR_OK)
-            {
-                player->StoreNewItem(dest, ITEM_FLAUNISS_PACK, true);
-            }
-        }
-        if (action == GOSSIP_ACTION_INFO_DEF + 2)
-        {
-            ItemPosCountVec dest;
-            uint8 msg = player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_KAGROSHS_PACK, 1, nullptr);
-            if (msg == EQUIP_ERR_OK)
-            {
-                player->StoreNewItem(dest, ITEM_KAGROSHS_PACK, true);
-            }
-        }
-
-        CloseGossipMenuFor(player);
-
-        return true;
-    }
-
-    bool OnGossipHello(Player* player, Creature* creature) override
-    {
-        if (player->GetQuestStatus(QUEST_THE_FATE_OF_FLANIS) == QUEST_STATUS_INCOMPLETE && !player->HasItemCount(ITEM_FLAUNISS_PACK, 1, true))
-            AddGossipItemFor(player, GOSSIP_MENU_FLANIS, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 1);
-        if (player->GetQuestStatus(QUEST_THE_FATE_OF_KAGROSH) == QUEST_STATUS_INCOMPLETE && !player->HasItemCount(ITEM_KAGROSHS_PACK, 1, true))
-            AddGossipItemFor(player, GOSSIP_MENU_KAGROSH, 0, GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF + 2);
-
-        SendGossipMenuFor(player, player->GetGossipTextId(creature), creature->GetGUID());
-
-        return true;
-    }
-};
-
 /*####
 # npc_karynaku
 ####*/
@@ -787,6 +694,14 @@ public:
 #define QUEST_BATTLE_OF_THE_CRIMSON_WATCH 10781
 #define EVENT_AREA_RADIUS 65 //65yds
 #define EVENT_COOLDOWN 30000 //in ms. appear after event completed or failed (should be = Adds despawn time)
+
+enum BattleOfTheCrimsonWatch
+{
+    // Torloth the Magnificent
+    SAY_TORLOTH_KNEEL                   = 0,
+    SAY_TORLOTH_ANSWER                  = 1,
+    SAY_TORLOTH_ATTACK                  = 2
+};
 
 struct TorlothCinematic
 {
@@ -890,9 +805,14 @@ public:
         ObjectGuid AggroTargetGUID;
 
         bool Timers;
+        bool IntroDone = false;
 
         void Reset() override
         {
+            // after the intro, an evade leaves him a normal mob: no intro replay, Illidan/player links stay set
+            if (IntroDone)
+                return;
+
             AnimationTimer = 4000;
             AnimationCount = 0;
             LordIllidanGUID.Clear();
@@ -924,9 +844,16 @@ public:
             {
                 case 0:
                     me->SetUInt32Value(UNIT_FIELD_BYTES_1, 8);
+                    Talk(SAY_TORLOTH_KNEEL);
+                    break;
+                case 2:
+                    Talk(SAY_TORLOTH_ANSWER);
                     break;
                 case 3:
                     me->RemoveFlag(UNIT_FIELD_BYTES_1, 8);
+                    break;
+                case 4:
+                    Talk(SAY_TORLOTH_ATTACK);
                     break;
                 case 5:
                     if (Player* AggroTarget = ObjectAccessor::GetPlayer(*me, AggroTargetGUID))
@@ -941,10 +868,8 @@ public:
                     {
                         me->RemoveUnitFlag(UNIT_FLAG_NON_ATTACKABLE);
                         me->ClearUnitState(UNIT_STATE_ROOT);
-
-                        float x, y, z;
-                        AggroTarget->GetPosition(x, y, z);
-                        me->GetMotionMaster()->MovePoint(0, x, y, z);
+                        IntroDone = true;
+                        AttackStart(AggroTarget);
                     }
                     break;
             }
@@ -973,6 +898,10 @@ public:
                 SpellTimer3 = SpawnCast[8].Timer1;
                 Timers = true;
             }
+
+            // still rooted and unattackable until step 6; without a victim neither melee nor the casts can fire
+            if (!IntroDone || !UpdateVictim())
+                return;
 
             if (Timers)
             {
@@ -2219,8 +2148,6 @@ void AddSC_shadowmoon_valley()
     new npc_mature_netherwing_drake();
     RegisterCreatureAI(npc_enslaved_netherwing_drake);
     new npc_dragonmaw_peon();
-    new npc_drake_dealer_hurlunk();
-    new npcs_flanis_swiftwing_and_kagrosh();
     new npc_karynaku();
     new npc_lord_illidan_stormrage();
     new go_crystal_prison();

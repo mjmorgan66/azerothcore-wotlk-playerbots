@@ -70,9 +70,9 @@ struct boss_hazzarah : public BossAI
         summon->DespawnOrUnsummon();
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         events.ScheduleEvent(EVENT_SLEEP, 12s, 15s);
         events.ScheduleEvent(EVENT_EARTH_SHOCK, 8s, 18s);
         events.ScheduleEvent(EVENT_CHAIN_BURN, 12s, 28s);
@@ -83,14 +83,14 @@ struct boss_hazzarah : public BossAI
     {
         if (me->GetThreatMgr().GetThreatListSize() > 1)
         {
-            ThreatContainer::StorageType::const_iterator lastRef = me->GetThreatMgr().GetOnlineContainer().GetThreatList().end();
-            --lastRef;
-            if (Unit* lastTarget = (*lastRef)->getTarget())
+            // Check if target is the lowest threat (last in sorted list)
+            ThreatReference const* lowestRef = nullptr;
+            for (ThreatReference const* ref : me->GetThreatMgr().GetSortedThreatList())
+                lowestRef = ref; // Last iteration will have the lowest threat target
+
+            if (lowestRef && lowestRef->GetVictim() != target)
             {
-                if (lastTarget != target)
-                {
-                    return !target->HasAura(SPELL_SLEEP);
-                }
+                return !target->HasAura(SPELL_SLEEP);
             }
         }
 

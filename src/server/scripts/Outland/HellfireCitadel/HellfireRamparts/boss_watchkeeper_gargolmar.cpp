@@ -48,10 +48,6 @@ struct boss_watchkeeper_gargolmar : public BossAI
     boss_watchkeeper_gargolmar(Creature* creature) : BossAI(creature, DATA_WATCHKEEPER_GARGOLMAR)
     {
         _taunted = false;
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
     }
 
     void Reset() override
@@ -77,10 +73,10 @@ struct boss_watchkeeper_gargolmar : public BossAI
         });
     }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
         Talk(SAY_AGGRO);
-        _JustEngagedWith();
+        _JustEngagedWith(who);
         scheduler.Schedule(5s, [this] (TaskContext context)
         {
             DoCastVictim(SPELL_MORTAL_WOUND);

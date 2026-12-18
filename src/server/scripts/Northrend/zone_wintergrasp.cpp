@@ -28,7 +28,6 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "PoolMgr.h"
-#include "RaceMgr.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "SpellScript.h"
@@ -78,7 +77,12 @@ enum CreatureIds
 
     NPC_WINTERGRASP_CONTROL_ARMS        = 27852,
 
-    NPC_WORLD_TRIGGER_LARGE_AOI_NOT_IMMUNE_PC_NPC = 23742,
+    NPC_WORLD_TRIGGER_LARGE_AOI_NOT_IMMUNE_PC_NPC = 23472,
+};
+
+enum GameObjectIds
+{
+    GO_WINTERGRASP_DEFENDERS_PORTAL     = 190763,
 };
 
 enum QuestIds
@@ -216,12 +220,18 @@ public:
 
     bool OnGossipHello(Player* player, Creature* creature) override
     {
-        if (creature->IsQuestGiver())
-            player->PrepareQuestMenu(creature->GetGUID());
-
         Battlefield* wintergrasp = sBattlefieldMgr->GetBattlefieldByBattleId(BATTLEFIELD_BATTLEID_WG);
         if (!wintergrasp)
             return true;
+
+        if (!player->IsAlive())
+        {
+            wintergrasp->SendAreaSpiritHealerQueryOpcode(player, creature->GetGUID());
+            player->CastSpell(player, SPELL_WAITING_FOR_RESURRECT, true);
+        }
+
+        if (creature->IsQuestGiver())
+            player->PrepareQuestMenu(creature->GetGUID());
 
         GraveyardVect graveyard = wintergrasp->GetGraveyardVector();
         for (uint8 i = 0; i < graveyard.size(); i++)
@@ -824,7 +834,7 @@ public:
                 checkTimer = 0;
                 if (me->GetVehicleKit())
                     for (SeatMap::iterator itr = me->GetVehicleKit()->Seats.begin(); itr != me->GetVehicleKit()->Seats.end(); ++itr)
-                        if (const VehicleSeatEntry* seatInfo = itr->second.SeatInfo)
+                        if (VehicleSeatEntry const* seatInfo = itr->second.SeatInfo)
                             if (seatInfo->m_flags & VEHICLE_SEAT_FLAG_CAN_CONTROL)
                                 if (Unit* passenger = ObjectAccessor::GetUnit(*me, itr->second.Passenger.Guid))
                                     if (!CanControlVehicle(passenger))
@@ -860,8 +870,12 @@ public:
 
         bool IsFriendly(Unit* passenger)
         {
-            return ((me->GetUInt32Value(GAMEOBJECT_FACTION) == WintergraspFaction[TEAM_HORDE] && passenger->getRaceMask() & sRaceMgr->GetHordeRaceMask()) ||
-                    (me->GetUInt32Value(GAMEOBJECT_FACTION) == WintergraspFaction[TEAM_ALLIANCE] && passenger->getRaceMask() & sRaceMgr->GetAllianceRaceMask()));
+            Player* player = passenger->ToPlayer();
+            if (!player)
+                return false;
+
+            TeamId goTeam = me->GetUInt32Value(GAMEOBJECT_FACTION) == WintergraspFaction[TEAM_HORDE] ? TEAM_HORDE : TEAM_ALLIANCE;
+            return player->GetTeamId() == goTeam;
         }
 
         Creature* IsValidVehicle(Creature* cVeh)
@@ -1036,6 +1050,27 @@ class spell_wintergrasp_portal : public SpellScript
     }
 };
 
+// 54643 - Teleport
+// The destination belongs to the Defender's Portal used, not to the trigger nearest to where the player stands.
+class spell_wintergrasp_defender_teleport_trigger : public SpellScript
+{
+    PrepareSpellScript(spell_wintergrasp_defender_teleport_trigger);
+
+    void SetDest(WorldObject*& target)
+    {
+        // 10 yd covers the portal use range; 50 yd covers the farthest portal-to-trigger distance (~40 yd)
+        if (GameObject* portal = GetCaster()->FindNearestGameObject(GO_WINTERGRASP_DEFENDERS_PORTAL, 10.0f))
+            if (Creature* trigger = portal->FindNearestCreature(NPC_WORLD_TRIGGER_LARGE_AOI_NOT_IMMUNE_PC_NPC, 50.0f))
+                target = trigger;
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_wintergrasp_defender_teleport_trigger::SetDest,
+                                                          EFFECT_0, TARGET_DEST_NEARBY_ENTRY);
+    }
+};
+
 // 36444 - Wintergrasp Water
 class spell_wintergrasp_water : public SpellScript
 {
@@ -1160,6 +1195,10 @@ public:
         if (!wintergrasp)
             return false;
 
+        // Attacker-only achievement -- defenders winning fast must not qualify.
+        if (!sBattlefieldMgr->IsWintergraspAttackerVictory())
+            return false;
+
         return wintergrasp->GetTimer() >= (20 * MINUTE * IN_MILLISECONDS);
     }
 };
@@ -1181,6 +1220,7 @@ void AddSC_wintergrasp()
     RegisterSpellScript(spell_wintergrasp_create_vehicle);
     RegisterSpellScript(spell_wintergrasp_rp_gg);
     RegisterSpellScript(spell_wintergrasp_portal);
+    RegisterSpellScript(spell_wintergrasp_defender_teleport_trigger);
     RegisterSpellScript(spell_wintergrasp_water);
     RegisterSpellScript(spell_wintergrasp_hide_small_elementals_aura);
     RegisterSpellScript(spell_wg_reduce_damage_by_distance);

@@ -17,10 +17,10 @@
 
 #include "Battleground.h"
 #include "BattlegroundMgr.h"
+#include "ConditionMgr.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "GameGraveyard.h"
-#include "Language.h"
 #include "NPCPackets.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
@@ -109,6 +109,8 @@ void WorldSession::SendTrainerList(Creature* npc)
         return;
     }
 
+    npc->PauseMovementForInteraction();
+
     trainer->SendSpells(npc, _player, GetSessionDbLocaleIndex());
 }
 
@@ -150,6 +152,11 @@ void WorldSession::HandleGossipHelloOpcode(WorldPacket& recvData)
     if (unit->GetNpcFlags() == UNIT_NPC_FLAG_NONE)
         return;
 
+    // Check GossipHello conditions - block gossip opening if conditions not met
+    ConditionList gossipConditions = sConditionMgr->GetConditionsForNotGroupedEntry(CONDITION_SOURCE_TYPE_GOSSIP_HELLO, unit->GetEntry());
+    if (!sConditionMgr->IsObjectMeetToConditions(_player, unit, gossipConditions))
+        return;
+
     // set faction visible if needed
     if (FactionTemplateEntry const* factionTemplateEntry = sFactionTemplateStore.LookupEntry(unit->GetFaction()))
         _player->GetReputationMgr().SetVisible(factionTemplateEntry);
@@ -159,19 +166,24 @@ void WorldSession::HandleGossipHelloOpcode(WorldPacket& recvData)
     //if (GetPlayer()->HasUnitState(UNIT_STATE_DIED))
     //    GetPlayer()->RemoveAurasByType(SPELL_AURA_FEIGN_DEATH);
 
-    // Stop the npc if moving
-    if (uint32 pause = unit->GetMovementTemplate().GetInteractionPauseTimer())
-        unit->PauseMovement(pause);
-    unit->SetHomePosition(unit->GetPosition());
+    unit->PauseMovementForInteraction();
 
-    // If spiritguide, no need for gossip menu, just put player into resurrect queue
+    // Update home position for patrolling NPCs only (prevents drift for stationary NPCs)
+    if (unit->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE ||
+        unit->GetMotionMaster()->GetCurrentMovementGeneratorType() == WAYPOINT_MOTION_TYPE)
+        unit->SetHomePosition(unit->GetPosition());
+
+    // If spiritguide in a battleground, no need for gossip menu, just put player into resurrect queue
     if (unit->IsSpiritGuide())
     {
-        Battleground* bg = _player->GetBattleground();
-        if (bg)
+        if (Battleground* bg = _player->GetBattleground())
         {
-            bg->AddPlayerToResurrectQueue(unit->GetGUID(), _player->GetGUID());
-            sBattlegroundMgr->SendAreaSpiritHealerQueryOpcode(_player, bg, unit->GetGUID());
+            if (_player->HasPlayerFlag(PLAYER_FLAGS_GHOST) && unit->IsFriendlyTo(_player))
+            {
+                bg->AddPlayerToResurrectQueue(unit->GetGUID(), _player->GetGUID());
+                sBattlegroundMgr->SendAreaSpiritHealerQueryOpcode(_player, bg, unit->GetGUID());
+            }
+
             return;
         }
     }
@@ -234,16 +246,15 @@ void WorldSession::HandleSpiritHealerActivateOpcode(WorldPacket& recvData)
 
     recvData >> guid;
 
+    if (!GetPlayer()->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+        return;
+
     Creature* unit = GetPlayer()->GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_SPIRITHEALER);
     if (!unit)
     {
         LOG_DEBUG("network", "WORLD: HandleSpiritHealerActivateOpcode - Unit ({}) not found or you can not interact with him.", guid.ToString());
         return;
     }
-
-    // remove fake death
-    if (GetPlayer()->HasUnitState(UNIT_STATE_DIED))
-        GetPlayer()->RemoveAurasByType(SPELL_AURA_FEIGN_DEATH);
 
     SendSpiritResurrect();
 }
@@ -252,7 +263,9 @@ void WorldSession::SendSpiritResurrect()
 {
     _player->ResurrectPlayer(0.5f, true);
 
-    _player->DurabilityLossAll(0.25f, true);
+    float durabilityLossOnSpiritResurrect = sWorld->getRate(RATE_DURABILITY_LOSS_ON_SPIRIT_RESURRECT) / 100.0f;
+    if (durabilityLossOnSpiritResurrect)
+        _player->DurabilityLossAll(durabilityLossOnSpiritResurrect, true);
 
     // get corpse nearest graveyard
     GraveyardStruct const* corpseGrave = nullptr;

@@ -15,6 +15,9 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#ifndef ACORE_UNITDEFINES_H
+#define ACORE_UNITDEFINES_H
+
 #include "Define.h"
 #include "EnumFlag.h"
 
@@ -216,7 +219,7 @@ enum UnitState
     UNIT_STATE_LOST_CONTROL             = (UNIT_STATE_CONTROLLED | UNIT_STATE_JUMPING | UNIT_STATE_CHARGING),
     UNIT_STATE_SIGHTLESS                = (UNIT_STATE_LOST_CONTROL | UNIT_STATE_EVADE),
     UNIT_STATE_CANNOT_AUTOATTACK        = (UNIT_STATE_LOST_CONTROL | UNIT_STATE_CASTING),
-    UNIT_STATE_CANNOT_TURN              = (UNIT_STATE_LOST_CONTROL | UNIT_STATE_ROTATING | UNIT_STATE_ROOT),
+    UNIT_STATE_CANNOT_TURN              = (UNIT_STATE_LOST_CONTROL | UNIT_STATE_ROTATING),
 
     // stay by different reasons
     UNIT_STATE_NOT_MOVE                 = UNIT_STATE_ROOT | UNIT_STATE_STUNNED | UNIT_STATE_DIED | UNIT_STATE_DISTRACTED,
@@ -244,7 +247,8 @@ enum ClassContext : uint8
     CLASS_CONTEXT_EQUIP_ARMOR_CLASS     = 14,
     CLASS_CONTEXT_WEAPON_SWAP           = 15,
     CLASS_CONTEXT_GRAVEYARD             = 16,
-    CLASS_CONTEXT_CLASS_TRAINER         = 17
+    CLASS_CONTEXT_CLASS_TRAINER         = 17,
+    CLASS_CONTEXT_WAND_SCHOOL           = 18
 };
 
 // Value masks for UNIT_FIELD_FLAGS
@@ -487,3 +491,5 @@ enum SplineType
     SPLINETYPE_FACING_TARGET    = 3,
     SPLINETYPE_FACING_ANGLE     = 4
 };
+
+#endif // ACORE_UNITDEFINES_H

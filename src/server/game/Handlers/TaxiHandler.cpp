@@ -36,14 +36,15 @@ void WorldSession::SendTaxiStatus(ObjectGuid guid)
 {
     Player* const player = GetPlayer();
     Creature* unit = ObjectAccessor::GetCreature(*player, guid);
-    if (!unit || unit->IsHostileTo(player) || !unit->HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER))
+    // reaction must be checked both ways: the Dark Portal flight masters are neutral toward opposite-faction players, while players are hostile toward them
+    if (!unit || unit->GetReactionTo(player) <= REP_UNFRIENDLY || player->IsHostileTo(unit) || !unit->HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER))
     {
         LOG_DEBUG("network", "WorldSession::SendTaxiStatus - Unit ({}) not found.", guid.ToString());
         return;
     }
 
     // find taxi node
-    uint32 nearest = sObjectMgr->GetNearestTaxiNode(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetMapId(), player->GetTeamId());
+    uint32 nearest = sObjectMgr->GetNearestTaxiNode(*unit, player->GetTeamId(true));
     if (!nearest)
     {
         return;
@@ -84,7 +85,7 @@ void WorldSession::HandleTaxiQueryAvailableNodes(WorldPacket& recvData)
 void WorldSession::SendTaxiMenu(Creature* unit)
 {
     // find current node
-    uint32 curloc = sObjectMgr->GetNearestTaxiNode(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetMapId(), GetPlayer()->GetTeamId());
+    uint32 curloc = sObjectMgr->GetNearestTaxiNode(*unit, GetPlayer()->GetTeamId(true));
 
     if (curloc == 0)
         return;
@@ -127,7 +128,7 @@ void WorldSession::SendDoFlight(uint32 mountDisplayId, uint32 path, uint32 pathN
 bool WorldSession::SendLearnNewTaxiNode(Creature* unit)
 {
     // find current node
-    uint32 curloc = sObjectMgr->GetNearestTaxiNode(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetMapId(), GetPlayer()->GetTeamId());
+    uint32 curloc = sObjectMgr->GetNearestTaxiNode(*unit, GetPlayer()->GetTeamId(true));
 
     if (curloc == 0)
         return true;                                        // `true` send to avoid WorldSession::SendTaxiMenu call with one more curlock seartch with same false result.
@@ -142,6 +143,8 @@ bool WorldSession::SendLearnNewTaxiNode(Creature* unit)
         update << uint8(1);
         SendPacket(&update);
 
+        sScriptMgr->OnPlayerLearnTaxiNode(GetPlayer(), curloc);
+
         return true;
     }
     else
@@ -154,6 +157,8 @@ void WorldSession::SendDiscoverNewTaxiNode(uint32 nodeid)
     {
         WorldPacket msg(SMSG_NEW_TAXI_PATH, 0);
         SendPacket(&msg);
+
+        sScriptMgr->OnPlayerLearnTaxiNode(GetPlayer(), nodeid);
     }
 }
 
@@ -198,13 +203,14 @@ void WorldSession::HandleActivateTaxiExpressOpcode(WorldPacket& recvData)
 
 void WorldSession::HandleMoveSplineDoneOpcode(WorldPacket& recvData)
 {
-    ObjectGuid guid;           // used only for proper packet read
-    MovementInfo movementInfo; // used only for proper packet read
+    ObjectGuid guid;           // mover
+    MovementInfo movementInfo; // relayed to the players around once the transport change is done
     uint32 movementCounter;    // spline counter
 
     Unit* mover = _player->m_mover;
 
     recvData >> guid.ReadAsPacked();
+    movementInfo.guid = guid;
     ReadMovementInfo(recvData, &movementInfo);
     recvData >> movementCounter;
 
@@ -259,7 +265,22 @@ void WorldSession::HandleMoveSplineDoneOpcode(WorldPacket& recvData)
         return;
 
     _player->SetExpectingChangeTransport(false);
-    WorldPacket data(_player->m_movementInfo.HasMovementFlag(MOVEMENTFLAG_ROOT) ? MSG_MOVE_ROOT : MSG_MOVE_UNROOT, recvData.size());
+
+    // The relay passes the client's movement info on: drop an invalid position and use server time,
+    // as ProcessMovementInfo does
+    if (!VerifyMovementPosition(movementInfo, _player))
+        return;
+
+    SynchronizeMovement(movementInfo);
+
+    // HandleMoveRootAck relays nothing while the transport change is pending, so send the root state here. The
+    // movement flags of a player its own client moves never carry MOVEMENTFLAG_ROOT: read the unit state, as SetRooted
+    // does before it unroots.
+    bool rooted = mover->IsImmobilizedState();
+    if (rooted) // a rooted unit doesn't move: no moving flags with the root, as in Unit::SendMoveRoot
+        movementInfo.RemoveMovementFlag(MOVEMENTFLAG_MASK_MOVING | MOVEMENTFLAG_MASK_MOVING_FLY);
+
+    WorldPacket data(rooted ? MSG_MOVE_ROOT : MSG_MOVE_UNROOT, recvData.size());
     WriteMovementInfo(&data, &movementInfo);
     mover->SendMessageToSet(&data, _player);
 }

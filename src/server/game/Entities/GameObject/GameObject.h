@@ -48,6 +48,11 @@ typedef std::unordered_map<uint32, GameObjectQuestItemList> GameObjectQuestItemM
 
 union GameObjectValue
 {
+    //6 GAMEOBJECT_TYPE_TRAP
+    struct
+    {
+        uint8 TargetSearcherCheckType; // SpellTargetCheckTypes
+    } Trap;
     //11 GAMEOBJECT_TYPE_TRANSPORT
     struct
     {
@@ -158,6 +163,7 @@ public:
     void SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool saveAddon = false);
     virtual bool LoadFromDB(ObjectGuid::LowType guid, Map* map) { return LoadGameObjectFromDB(guid, map, false); }
     virtual bool LoadGameObjectFromDB(ObjectGuid::LowType guid, Map* map, bool addToMap = true);
+    [[nodiscard]] bool IsRespawnCompatibilityMode() const { return _respawnCompatibilityMode; }
     void DeleteFromDB();
 
     void SetOwnerGUID(ObjectGuid owner)
@@ -170,7 +176,8 @@ public:
         m_spawnedByDefault = false;                     // all object with owner is despawned after delay
         SetGuidValue(OBJECT_FIELD_CREATED_BY, owner);
     }
-    [[nodiscard]] ObjectGuid GetOwnerGUID() const { return GetGuidValue(OBJECT_FIELD_CREATED_BY); }
+    [[nodiscard]] ObjectGuid GetOwnerGUID() const override { return GetGuidValue(OBJECT_FIELD_CREATED_BY); }
+    [[nodiscard]] uint32 GetFaction() const override { return GetUInt32Value(GAMEOBJECT_FACTION); }
     [[nodiscard]] Unit* GetOwner() const;
 
     void SetSpellId(uint32 id)
@@ -218,6 +225,8 @@ public:
     void RemoveGameObjectFlag(GameObjectFlags flags) { RemoveFlag(GAMEOBJECT_FLAGS, flags); }
     void ReplaceAllGameObjectFlags(GameObjectFlags flags) { SetUInt32Value(GAMEOBJECT_FLAGS, flags); }
 
+    [[nodiscard]] bool CanBeUsedDirectlyBy(Player* player) const;
+    [[nodiscard]] bool CanBeReportedUsedBy(Player* player) const;
     void Use(Unit* user);
 
     [[nodiscard]] LootState getLootState() const { return m_lootState; }
@@ -246,7 +255,9 @@ public:
     Loot        loot;
 
     [[nodiscard]] Player* GetLootRecipient() const;
+    [[nodiscard]] ObjectGuid GetLootRecipientGUID() const { return m_lootRecipient; }
     [[nodiscard]] Group* GetLootRecipientGroup() const;
+    [[nodiscard]] ObjectGuid::LowType GetLootRecipientGroupGUID() const { return m_lootRecipientGroup; }
     void SetLootRecipient(Creature* creature);
     void SetLootRecipient(Map* map);
     bool IsLootAllowedFor(Player const* player) const;
@@ -277,14 +288,26 @@ public:
         if (Unit* owner = GetOwner())
             return owner->getLevelForTarget(target);
 
+        if (GetGoType() == GAMEOBJECT_TYPE_TRAP)
+        {
+            // use the level from the trap template, otherwise match the target
+            // so ownerless utility traps cannot miss through level difference
+            if (GetGOInfo()->trap.level)
+                return GetGOInfo()->trap.level;
+            if (Unit const* targetUnit = target->ToUnit())
+                return targetUnit->GetLevel();
+        }
+
         return 1;
     }
 
     GameObject* LookupFishingHoleAround(float range);
 
-    void CastSpell(Unit* target, uint32 spell);
+    using WorldObject::CastSpell;
+    void CastSpell(Unit* target, uint32 spellId);
     void SendCustomAnim(uint32 anim);
-    [[nodiscard]] bool IsInRange(float x, float y, float z, float radius) const;
+    bool IsInRange2d(float x, float y, float radius) const;
+    bool IsInRange3d(float x, float y, float z, float radius) const;
 
     void ModifyHealth(int32 change, Unit* attackerOrHealer = nullptr, uint32 spellId = 0);
     void SetDestructibleBuildingModifyState(bool allow) { m_allowModifyDestructibleBuilding = allow; }
@@ -312,7 +335,7 @@ public:
     void GetRespawnPosition(float& x, float& y, float& z, float* ori = nullptr) const;
 
     void SetPosition(float x, float y, float z, float o);
-    void SetPosition(const Position& pos) { SetPosition(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), pos.GetOrientation()); }
+    void SetPosition(Position const& pos) { SetPosition(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), pos.GetOrientation()); }
 
     [[nodiscard]] bool IsStaticTransport() const { return GetGOInfo()->type == GAMEOBJECT_TYPE_TRANSPORT; }
     [[nodiscard]] bool IsMotionTransport() const { return GetGOInfo()->type == GAMEOBJECT_TYPE_MO_TRANSPORT; }
@@ -343,6 +366,11 @@ public:
 
     [[nodiscard]] SpellInfo const* GetSpellForLock(Player const* player) const;
 
+    // Returns the LockType of the gathering profession that opens this object - LOCKTYPE_MINING
+    // for an ore vein, LOCKTYPE_HERBALISM for a herb, LOCKTYPE_FISHING for a pool - or 0 when no
+    // gathering profession does.
+    [[nodiscard]] uint32 GetGatheringLockType() const;
+
     static std::unordered_map<int, goEventFlag> gameObjectToEventFlag; // Gameobject -> event flag
 
     [[nodiscard]] bool ValidateGameobjectType() const;
@@ -368,6 +396,7 @@ protected:
     bool AIM_Initialize();
     GameObjectModel* CreateModel();
     void UpdateModel();                                 // updates model in case displayId were changed
+    bool        _respawnCompatibilityMode{true};
     uint32      m_spellId;
     time_t      m_respawnTime;                          // (secs) time of next respawn (or despawn if GO have owner()),
     uint32      m_respawnDelayTime;                     // (secs) if 0 then current GO state no dependent from timer
@@ -418,8 +447,11 @@ private:
     {
         //! Following check does check 3d distance
         dist2compare += obj->GetObjectSize();
-        return IsInRange(obj->GetPositionX(), obj->GetPositionY(), obj->GetPositionZ(), dist2compare);
+        return IsInRange3d(obj->GetPositionX(), obj->GetPositionY(), obj->GetPositionZ(), dist2compare);
     }
+
+    bool IsWithinSightRange(Position const& pos, float dist) const override;
+
     GameObjectAI* m_AI;
 
     bool m_saveStateOnDb = false;

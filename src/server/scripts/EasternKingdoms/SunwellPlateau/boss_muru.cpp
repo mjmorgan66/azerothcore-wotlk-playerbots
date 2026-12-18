@@ -217,10 +217,18 @@ struct npc_dark_fiend : public ScriptedAI
 
             if (target)
             {
+                // Clear zone-in threat so the target is the victim now; ignore modifiers and redirects.
+                me->GetThreatMgr().ClearAllThreat();
+                me->GetThreatMgr().AddThreat(target, 100000.0f, nullptr, true, true);
                 AttackStart(target);
-                me->AddThreat(target, 100000.0f);
             }
         }, 1s, 2s);
+    }
+
+    // No target left (e.g. it feigned death): despawn instead of walking home and resetting.
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    {
+        me->DespawnOrUnsummon();
     }
 
     void DamageTaken(Unit* /*attacker*/, uint32& damage, DamageEffectType /*damagetype*/, SpellSchoolMask /*schoolMask*/) override
@@ -434,8 +442,7 @@ class spell_entropius_black_hole_effect : public SpellScript
         float targetX = baseX + maxDist * cos(angle);
         float targetY = baseY + maxDist * sin(angle);
         float hitX, hitY, hitZ;
-        if (VMAP::VMapFactory::createOrGetVMapMgr()->GetObjectHitPos(
-                unit->GetMapId(),
+        if (unit->GetMap()->GetMapCollisionData().GetStaticTree().GetObjectHitPos(
                 baseX, baseY, z,
                 targetX, targetY, z,
                 hitX, hitY, hitZ,

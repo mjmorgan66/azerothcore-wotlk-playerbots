@@ -88,6 +88,7 @@ public:
             }
         }
 
+        using CreatureAI::WaypointReached;
         void WaypointReached(uint32 waypointId) override
         {
             switch (waypointId)
@@ -318,6 +319,7 @@ public:
             uiPhase = 0;
         }
 
+        using CreatureAI::WaypointReached;
         void WaypointReached(uint32 waypointId) override
         {
             switch (waypointId)
@@ -483,13 +485,10 @@ struct npc_king_varian_wrynn : public ScriptedAI
         DoMeleeAttackIfReady();
     }
 
-    bool OnQuestReward(Player* player, Creature* /*creature*/, Quest const* quest, uint32 /*item*/)
+    void sQuestReward(Player* player, Quest const* quest, uint32 /*opt*/) override
     {
-
         if (quest->GetQuestId() == QUEST_WHERE_KINGS_WALK)
             sLFGMgr->InitializeLockedDungeons(player);
-
-        return true;
     }
 };
 

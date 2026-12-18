@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "AreaBoundary.h"
 #include "Creature.h"
 #include "GameObject.h"
 #include "InstanceMapScript.h"
@@ -59,10 +60,17 @@ ObjectData const gameObjectData[] =
 
 DoorData const doorData[] =
 {
-    { GO_MASTERS_TERRACE_DOOR,  DATA_NIGHTBANE, DOOR_TYPE_ROOM  },
-    { GO_MASTERS_TERRACE_DOOR2, DATA_NIGHTBANE, DOOR_TYPE_ROOM  },
-    { GO_NETHERSPACE_DOOR,      DATA_MALCHEZAAR, DOOR_TYPE_ROOM },
-    { 0,                        0,              DOOR_TYPE_ROOM  }
+    { GO_MASTERS_TERRACE_DOOR,    DATA_NIGHTBANE,   DOOR_TYPE_ROOM    },
+    { GO_MASTERS_TERRACE_DOOR2,   DATA_NIGHTBANE,   DOOR_TYPE_ROOM    },
+    { GO_NETHERSPACE_DOOR,        DATA_MALCHEZAAR,  DOOR_TYPE_ROOM    },
+    { GO_GAMESMAN_HALL_EXIT_DOOR, DATA_CHESS_EVENT, DOOR_TYPE_PASSAGE },
+    { 0,                          0,                DOOR_TYPE_ROOM    }
+};
+
+BossBoundaryData const boundaries =
+{
+    { DATA_ATTUMEN,     new CircleBoundary(Position(-11126.3f, -1929.11f), 50.0f) },
+    { DATA_ATTUMEN,     new ZRangeBoundary(49.0f, 55.0f) },
 };
 
 class instance_karazhan : public InstanceMapScript
@@ -81,6 +89,8 @@ public:
         {
             SetHeaders(DataHeader);
             SetBossNumber(EncounterCount);
+            SetPersistentDataCount(PersistentDataCount);
+            LoadBossBoundaries(boundaries);
             LoadObjectData(creatureData, gameObjectData);
             LoadDoorData(doorData);
 
@@ -92,6 +102,18 @@ public:
             _chessTeam = TEAM_NEUTRAL;
             _chessGamePhase = CHESS_PHASE_NOT_STARTED;
             _chessEvent = NOT_STARTED;
+        }
+
+        void Load(char const* data) override
+        {
+            InstanceScript::Load(data);
+
+            // After a won game Medivh only offers the free PvP mode
+            if (GetBossState(DATA_CHESS_EVENT) == DONE)
+            {
+                _chessEvent = DONE;
+                _chessGamePhase = CHESS_PHASE_PVE_FINISHED;
+            }
         }
 
         void OnCreatureCreate(Creature* creature) override
@@ -165,7 +187,7 @@ public:
                 case NPC_PHASE_HOUND:
                 case NPC_DREADBEAST:
                 case NPC_SHADOWBEAST:
-                    if (GetBossState(DATA_OPTIONAL_BOSS) == TO_BE_DECIDED)
+                    if (!GetPersistentData(DATA_SERVANT_QUARTERS_KILLED))
                     {
                         ++OptionalBossCount;
                         if (OptionalBossCount == OPTIONAL_BOSS_REQUIRED_DEATH_COUNT)
@@ -188,7 +210,7 @@ public:
                 case NPC_HYAKISS_THE_LURKER:
                 case NPC_SHADIKITH_THE_GLIDER:
                 case NPC_ROKAD_THE_RAVAGER:
-                    SetBossState(DATA_OPTIONAL_BOSS, DONE);
+                    StorePersistentData(DATA_SERVANT_QUARTERS_KILLED, 1);
                     instance->ToInstanceMap()->PermBindAllPlayers();
                     break;
                 default:
@@ -251,7 +273,15 @@ public:
                             }
                             break;
                         case DONE:
-                            HandleGameObject(m_uiGamesmansExitDoor, true);
+                            // No boss AI moves chess off TO_BE_DECIDED, where SetBossState skips the save and doors
+                            if (GetBossState(DATA_CHESS_EVENT) == TO_BE_DECIDED)
+                                SetBossState(DATA_CHESS_EVENT, NOT_STARTED);
+
+                            // Also reached when a PvP game ends; credit only the first win
+                            if (SetBossState(DATA_CHESS_EVENT, DONE))
+                                if (Creature* medivh = instance->GetCreature(_echoOfMedivhGUID))
+                                    instance->UpdateEncounterState(ENCOUNTER_CREDIT_KILL_CREATURE, NPC_CHESS_STATUS_BAR, medivh);
+
                             instance->ToInstanceMap()->PermBindAllPlayers();
                             break;
                         }
@@ -357,9 +387,6 @@ public:
                         go->SetGameObjectFlag(GO_FLAG_LOCKED);
                     else
                         go->RemoveGameObjectFlag(GO_FLAG_LOCKED);
-                    break;
-                case GO_GAMESMAN_HALL_EXIT_DOOR:
-                    m_uiGamesmansExitDoor = go->GetGUID();
                     break;
                 case GO_SIDE_ENTRANCE_DOOR:
                     if (GetBossState(DATA_OPERA_PERFORMANCE) == DONE)
@@ -487,7 +514,6 @@ public:
         ObjectGuid m_uiNightBaneGUID;
         ObjectGuid m_uiLibraryDoor;                                 // Door at Shade of Aran
         ObjectGuid m_uiMassiveDoor;                                 // Door at Netherspite
-        ObjectGuid m_uiGamesmansExitDoor;                           // Door after Chess
         ObjectGuid ImageGUID;
         ObjectGuid DustCoveredChest;
         ObjectGuid m_uiRelayGUID;

@@ -151,6 +151,8 @@ struct emerald_dragonAI : public WorldBossAI
 
     void JustSummoned(Creature* summon) override
     {
+        WorldBossAI::JustSummoned(summon);
+
         if (summon->GetEntry() == NPC_DREAM_FOG)
         {
             summon->AI()->SetGUID(me->GetGUID(), GUID_DRAGON);
@@ -320,13 +322,13 @@ public:
             {
                 Talk(SAY_YSONDRE_SUMMON_DRUIDS);
 
-                auto const& attackers = me->GetThreatMgr().GetThreatList();
                 uint8 attackersCount = 0;
 
-                for (const auto attacker : attackers)
+                for (ThreatReference const* ref : me->GetThreatMgr().GetUnsortedThreatList())
                 {
-                    if ((*attacker)->ToPlayer() && (*attacker)->IsAlive())
-                        ++attackersCount;
+                    if (Unit* victim = ref->GetVictim())
+                        if (victim->ToPlayer() && victim->IsAlive())
+                            ++attackersCount;
                 }
 
                 uint8 amount = attackersCount < 30 ? attackersCount * 0.5f : 15;
@@ -685,11 +687,11 @@ public:
 
         void UpdateAI(uint32 diff) override
         {
-            if (!me->IsInCombat())
-                return;
-
             if (_banished)
             {
+                if (!UpdateVictim())
+                    return;
+
                 // If all three shades are dead, OR it has taken too long, end the current event and get Taerar back into business
                 if (_banishedTimer <= diff || !_shades)
                 {

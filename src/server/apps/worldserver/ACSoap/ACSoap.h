@@ -19,10 +19,12 @@
 #define _ACSOAP_H
 
 #include "Define.h"
+#include "IpAllowList.h"
 #include <future>
+#include <memory>
 
 void process_message(struct soap* soap_message);
-void ACSoapThread(const std::string& host, uint16 port);
+void ACSoapThread(std::string const& host, uint16 port, Acore::Net::IpAllowList const& allowList);
 
 class SOAPCommand
 {
@@ -58,6 +60,8 @@ public:
     bool m_success;
     std::string m_printBuffer;
     std::promise<void> finishedPromise;
+    // keep-alive while a queued command still references this object; released in commandFinished()
+    std::shared_ptr<SOAPCommand> m_self;
 };
 
 #endif

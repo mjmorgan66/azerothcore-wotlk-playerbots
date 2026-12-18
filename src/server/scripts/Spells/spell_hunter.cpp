@@ -17,11 +17,11 @@
 
 #include "Cell.h"
 #include "CellImpl.h"
-#include "CreatureScript.h"
 #include "GridNotifiers.h"
 #include "Pet.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
@@ -52,6 +52,7 @@ enum HunterSpells
     SPELL_HUNTER_IMPROVED_MEND_PET                  = 24406,
     SPELL_HUNTER_INVIGORATION_TRIGGERED             = 53398,
     SPELL_HUNTER_MASTERS_CALL_TRIGGERED             = 62305,
+    SPELL_HUNTER_MISDIRECTION                       = 34477,
     SPELL_HUNTER_MISDIRECTION_PROC                  = 35079,
     SPELL_HUNTER_PET_LAST_STAND_TRIGGERED           = 53479,
     SPELL_HUNTER_PET_HEART_OF_THE_PHOENIX           = 55709,
@@ -313,6 +314,7 @@ class spell_hun_taming_the_beast : public AuraScript
             if (Creature* creature = target->ToCreature())
             {
                 creature->GetThreatMgr().ClearAllThreat();
+                creature->GetCombatManager().EndAllCombat();
             }
         }
     }
@@ -502,10 +504,10 @@ class spell_hun_chimera_shot : public SpellScript
                     {
                         if (caster->ToPlayer()) // Scorpid Sting - Add 1 minute cooldown
                         {
-                            if (caster->ToPlayer()->HasSpellCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID))
+                            if (caster->ToPlayer()->GetSpellHistory()->HasCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID))
                                 break;
 
-                            caster->ToPlayer()->AddSpellCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID, 0, 60000);
+                            caster->ToPlayer()->GetSpellHistory()->AddCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID, 0, 1min);
                         }
 
                         spellId = SPELL_HUNTER_CHIMERA_SHOT_SCORPID;
@@ -680,35 +682,18 @@ class spell_hun_readiness : public SpellScript
         // immediately finishes the cooldown on your other Hunter abilities except Bestial Wrath
 
         // force removal of the disarm cooldown
-        caster->RemoveSpellCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID);
+        caster->GetSpellHistory()->ResetCooldown(SPELL_HUNTER_CHIMERA_SHOT_SCORPID);
 
-        SpellCooldowns& cooldowns = caster->GetSpellCooldownMap();
-
-        std::set<std::pair<uint32, bool>> spellsToRemove;
-        std::set<uint32> categoriesToRemove;
-
-        for (auto const& [spellId, cooldown] : cooldowns)
+        caster->GetSpellHistory()->ResetCooldowns([](SpellHistory::CooldownStorageType::iterator itr) -> bool
         {
-            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
-            if (spellInfo
-            && spellInfo->SpellFamilyName == SPELLFAMILY_HUNTER
-            && spellInfo->Id != SPELL_HUNTER_READINESS
-            && spellInfo->Id != SPELL_HUNTER_BESTIAL_WRATH
-            && spellInfo->Id != SPELL_DRAENEI_GIFT_OF_THE_NAARU)
-            {
-                if (spellInfo->RecoveryTime > 0)
-                    spellsToRemove.insert(std::make_pair(spellInfo->Id, cooldown.needSendToClient));
-
-                if (spellInfo->CategoryRecoveryTime > 0)
-                    categoriesToRemove.insert(spellInfo->GetCategory());
-            }
-        }
-
-        // we can't remove spell cooldowns while iterating.
-        for (auto const& [spellId, sendToClient] : spellsToRemove)
-            caster->RemoveSpellCooldown(spellId, sendToClient);
-        for (auto const& category : categoriesToRemove)
-            caster->RemoveCategoryCooldown(category);
+            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(itr->first);
+            return spellInfo
+                && spellInfo->SpellFamilyName == SPELLFAMILY_HUNTER
+                && spellInfo->Id != SPELL_HUNTER_READINESS
+                && spellInfo->Id != SPELL_HUNTER_BESTIAL_WRATH
+                && spellInfo->Id != SPELL_DRAENEI_GIFT_OF_THE_NAARU
+                && (spellInfo->RecoveryTime > 0 || spellInfo->CategoryRecoveryTime > 0);
+        }, true);
     }
 
     void Register() override
@@ -893,16 +878,17 @@ class spell_hun_misdirection : public AuraScript
     void OnRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_DEFAULT || !GetTarget()->HasAura(SPELL_HUNTER_MISDIRECTION_PROC))
-            GetTarget()->ResetRedirectThreat();
+            GetTarget()->GetThreatMgr().UnregisterRedirectThreat(SPELL_HUNTER_MISDIRECTION);
     }
 
     bool CheckProc(ProcEventInfo& eventInfo)
     {
-        // Do not trigger from Mend Pet
-        if ((eventInfo.GetProcSpell() && (eventInfo.GetProcSpell()->GetSpellInfo()->SpellFamilyFlags[0] & 0x800000)) || (eventInfo.GetHealInfo() && (eventInfo.GetHealInfo()->GetSpellInfo()->SpellFamilyFlags[0] & 0x800000)))
-            return false;
+        // Only attacks on enemies consume it, not buffs on the hunter or pet (Kill Command's triggered 34027/58914)
+        if (SpellInfo const* spellInfo = eventInfo.GetSpellInfo())
+            if (spellInfo->IsPositive())
+                return false;
 
-        return GetTarget()->GetRedirectThreatTarget();
+        return GetTarget()->GetThreatMgr().HasRedirects();
     }
 
     void HandleProc(AuraEffect const* aurEff, ProcEventInfo& /*eventInfo*/)
@@ -926,7 +912,7 @@ class spell_hun_misdirection_proc : public AuraScript
 
     void OnRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        GetTarget()->ResetRedirectThreat();
+        GetTarget()->GetThreatMgr().UnregisterRedirectThreat(SPELL_HUNTER_MISDIRECTION);
     }
 
     void Register() override

@@ -82,11 +82,6 @@ struct boss_attumen : public BossAI
         Initialize();
     }
 
-    bool CanMeleeHit()
-    {
-        return me->GetVictim() && (me->GetVictim()->GetPositionZ() < 53.0f || me->GetVictim()->GetDistance(me->GetHomePosition()) < 50.0f);
-    }
-
     void EnterEvadeMode(EvadeReason why) override
     {
         if (Creature* midnight = instance->GetCreature(DATA_MIDNIGHT))
@@ -215,18 +210,10 @@ struct boss_attumen : public BossAI
 
     void UpdateAI(uint32 diff) override
     {
-        if (_phase != PHASE_NONE)
-        {
-            if (!UpdateVictim())
-            {
-                return;
-            }
-        }
-        if (!CanMeleeHit())
-        {
-            BossAI::EnterEvadeMode(EvadeReason::EVADE_REASON_BOUNDARY);
-        }
-        scheduler.Update(diff, std::bind(&BossAI::DoMeleeAttackIfReady, this));
+        if (_phase != PHASE_NONE && !UpdateVictim())
+            return;
+
+        scheduler.Update(diff, [this] { DoMeleeAttackIfReady(); });
     }
 
     void SpellHit(Unit* /*caster*/, SpellInfo const* spellInfo) override
@@ -344,10 +331,11 @@ struct boss_midnight : public BossAI
         });
     }
 
-    void EnterEvadeMode(EvadeReason /*why*/) override
+    void EnterEvadeMode(EvadeReason why) override
     {
-        me->DespawnOnEvade(10s);
         _phase = PHASE_NONE;
+        BossAI::EnterEvadeMode(why);
+        me->DespawnOnEvade(10s);
     }
 
     void KilledUnit(Unit* /*victim*/) override
@@ -371,7 +359,8 @@ struct boss_midnight : public BossAI
             }
             if (!CanMeleeHit())
             {
-                BossAI::EnterEvadeMode(EvadeReason::EVADE_REASON_BOUNDARY);
+                EnterEvadeMode(EvadeReason::EVADE_REASON_BOUNDARY);
+                return;
             }
         }
         scheduler.Update(diff, std::bind(&BossAI::DoMeleeAttackIfReady, this));
@@ -389,18 +378,13 @@ class spell_midnight_fixate : public AuraScript
     {
         Unit* target = GetTarget();
         if (Unit* caster = GetCaster())
-        {
-            caster->TauntApply(target);
-        }
+            caster->GetThreatMgr().FixateTarget(target);
     }
 
     void HandleEffectRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
-        Unit* target = GetTarget();
         if (Unit* caster = GetCaster())
-        {
-            caster->TauntFadeOut(target);
-        }
+            caster->GetThreatMgr().ClearFixate();
     }
 
     void Register() override

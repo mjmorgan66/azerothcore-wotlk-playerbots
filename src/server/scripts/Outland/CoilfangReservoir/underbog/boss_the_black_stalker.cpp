@@ -54,14 +54,9 @@ enum eBlackStalker
 struct boss_the_black_stalker : public BossAI
 {
     boss_the_black_stalker(Creature* creature) : BossAI(creature, DATA_BLACK_STALKER)
-    {
-        scheduler.SetValidator([this]
-        {
-            return !me->HasUnitState(UNIT_STATE_CASTING);
-        });
-    }
+    {    }
 
-    void JustEngagedWith(Unit* /*who*/) override
+    void JustEngagedWith(Unit* who) override
     {
         scheduler.Schedule(8s, 12s, [this](TaskContext context)
         {
@@ -95,7 +90,7 @@ struct boss_the_black_stalker : public BossAI
             });
         }
 
-        _JustEngagedWith();
+        _JustEngagedWith(who);
     }
 
     void JustSummoned(Creature* summon) override
